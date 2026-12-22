@@ -60,13 +60,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `#[component]` gives component functions named props. `view!` matches them
-  by name in any order and reports unknown, missing and repeated props at the
-  prop, with a suggestion for typos. `#[prop(default)]`,
-  `#[prop(default = expr)]` and `#[prop(optional)]` let a prop be left out,
-  `#[prop(into)]` converts it. The tag still compiles to a plain function call.
-  See `docs/syntax.md`.
-- `View` implements `Default` (`View::Empty`).
+- `lumivy::server::context()` gives server functions the request: headers,
+  cookies and values shared for the request. They can set status, headers and
+  cookies (`Cookie`). Pages read it with `ServerContext::current()` during SSR
+  and can redirect.
+- `ServerFns::respond` answers a server function request completely, with
+  status and headers. It rejects requests that a form of another site could
+  send.
 - `server_fn!` functions can return their own error type. It implements
   `Transfer` and `From<ServerFnError>`, and the browser gets the same variant.
 - `ServerFnError::kind()` tells network failures, HTTP errors, unreadable
@@ -87,6 +87,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   up to 64 bits, and `Transfer` covers `HashMap<String, T>` and tuples of up
   to eight values.
 - `StreamOptions::nonce` puts a CSP nonce on the inline scripts of a stream.
+- `#[component]` gives component functions named props. `view!` matches them
+  by name in any order and reports unknown, missing and repeated props at the
+  prop, with a suggestion for typos. `#[prop(default)]`,
+  `#[prop(default = expr)]` and `#[prop(optional)]` let a prop be left out,
+  `#[prop(into)]` converts it. The tag still compiles to a plain function call.
+  See `docs/syntax.md`.
+- `View` implements `Default` (`View::Empty`).
 
 ### Security
 
