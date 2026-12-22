@@ -25,8 +25,8 @@ Latest measured release results (Windows x86_64):
 | `ssr_data_json_100` (100-entry JSON roundtrip) | ~7.8 us/roundtrip | flat single-buffer slab + SIMD scan | `bench_all`, `ssr_data.rs` |
 | `router_miss_50` / `router_miss_500` / `router_partial_miss_10` | ~12.2 / ~9.7 / ~35.9 ns | **0 heap allocs** on miss | `bench_all`, `zero_alloc_miss.rs` |
 | `router_hit_50` / `router_hit_50_zero_alloc` (`resolve_with`) | ~181.6 ns / ~52.4 ns | **0 heap allocs** via `resolve_with` | `bench_all`, `zero_alloc_miss.rs` |
-| `lumivy_demo_bg.wasm` (`--profile wasm-release` + `wasm-bindgen`) | **30,511 B raw / 13,373 B gzip** | <= 45,000 B raw / <= 18,000 B gzip | `cargo run -p lumivy-cli -- build --example demo --release --no-opt` |
-| Demo initial load (WASM + JS + snippets) | **54,511 B raw / 19,999 B gzip** | <= 24,000 B gzip | same, `initial` row |
+| `lumivy_demo_bg.wasm` (`--profile wasm-release` + `wasm-bindgen`) | **33,424 B raw / 14,618 B gzip** | <= 45,000 B raw / <= 18,000 B gzip | `cargo run -p lumivy-cli -- build --example demo --release --no-opt` |
+| Demo initial load (WASM + JS + imported snippets) | **56,000 B raw / 20,361 B gzip** | <= 24,000 B gzip | same, `initial` row |
 
 The bundle measurements use Rust 1.97 on Linux, `wasm-bindgen` 0.2.130
 and gzip level 9 without a filename. Release builds preserve target features
@@ -45,16 +45,17 @@ For historical comparison it also checks a fully stripped intermediate with
 
 `lumivy build` prints every `.wasm`, `.js` and `.css` file of the bundle
 with its raw and gzip size. `initial` is what the page loads before any
-chunk from `chunks/` (code loaded on demand). The gzip numbers come from a
+chunk from `chunks/` (code loaded on demand). Snippets that no loaded script
+imports are marked `(not loaded)` and do not count. The gzip numbers come from a
 built-in encoder equal to zlib level 9, so they are the same on Windows,
 macOS and Linux and within about 2 % of GNU `gzip -9n`.
 
 ```text
 file                         raw        gzip
 lumivy_demo.js             8,795       2,450
-lumivy_demo_bg.wasm       30,511      13,373
+lumivy_demo_bg.wasm       33,424      14,618
 snippets/...                 ...         ...
-initial                   54,511      19,999
+initial                   56,000      20,361
 ```
 
 Budgets go in the app's `Cargo.toml`. Values are bytes or strings with
@@ -86,9 +87,9 @@ toward the initial load.
 
 | App | Main WASM | Initial load | Budget (initial) |
 |---|---:|---:|---:|
-| demo | 13,373 B | 19,999 B | 24,000 B |
-| todo-app | 46,646 B | 54,086 B | 62,000 B |
-| fullstack-app (`--split`) | 184,558 B | 198,938 B | 200,000 B |
+| demo | 14,618 B | 20,361 B | 24,000 B |
+| todo-app | 48,388 B | 54,942 B | 62,000 B |
+| fullstack-app (`--split`) | 185,239 B | 199,424 B | 200,000 B |
 
 ## Live Browser DOM Benchmark (`examples/dom-bench`)
 

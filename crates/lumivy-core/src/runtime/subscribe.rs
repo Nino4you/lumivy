@@ -1,5 +1,6 @@
-use super::slots::{unpack_key, CompKey, SignalHeader, NONE_KEY, SPILLED_KEY};
+use super::slots::{unpack_key, CompKey, CompSlot, SignalHeader, NONE_KEY, SPILLED_KEY};
 use super::Runtime;
+use crate::__Buf;
 
 impl Runtime {
     #[cold]
@@ -48,6 +49,29 @@ impl Runtime {
             }
         }
     }
+}
+
+/// Append `cur`, first dropping dead entries when the list is about to grow.
+/// The order stays: older subscribers may own newer ones.
+#[inline(never)]
+fn push_compacting(subs: &mut __Buf<CompKey>, comps: &__Buf<CompSlot>, cur: CompKey) {
+    if subs.len() == subs.capacity() {
+        let mut write = 0;
+        for read in 0..subs.len() {
+            unsafe {
+                let k = *subs.get_unchecked(read);
+                let (idx, gen) = unpack_key(k);
+                if comps.get(idx).is_some_and(|s| s.gen == gen) {
+                    *subs.get_unchecked_mut(write) = k;
+                    write += 1;
+                }
+            }
+        }
+        subs.truncate(write);
+        // Room for as many again keeps repeated compaction amortized.
+        subs.reserve(write + 1);
+    }
+    subs.push(cur);
 }
 
 #[cold]
@@ -132,24 +156,12 @@ pub(crate) fn subscribe_slow(header: &SignalHeader, rt: &Runtime, cur: CompKey) 
         };
         #[cfg(target_arch = "wasm32")]
         {
-            let mut dead_idx = usize::MAX;
             for i in 0..vec.len() {
-                let k = *vec.get_unchecked(i);
-                if k == cur {
+                if *vec.get_unchecked(i) == cur {
                     return;
                 }
-                if dead_idx == usize::MAX {
-                    let (idx, gen) = unpack_key(k);
-                    if !comps.get(idx).is_some_and(|s| s.gen == gen) {
-                        dead_idx = i;
-                    }
-                }
             }
-            if dead_idx != usize::MAX {
-                *vec.get_unchecked_mut(dead_idx) = cur;
-            } else {
-                vec.push(cur);
-            }
+            push_compacting(vec, comps, cur);
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -160,15 +172,7 @@ pub(crate) fn subscribe_slow(header: &SignalHeader, rt: &Runtime, cur: CompKey) 
                 }
                 return;
             }
-            let pos = vec.iter().position(|&k| {
-                let (idx, gen) = unpack_key(k);
-                !comps.get(idx).is_some_and(|s| s.gen == gen)
-            });
-            if let Some(i) = pos {
-                *vec.get_unchecked_mut(i) = cur;
-            } else {
-                vec.push(cur);
-            }
+            push_compacting(vec, comps, cur);
             if comps.get(c_idx).is_some_and(|s| s.gen == c_gen) {
                 meta.get_unchecked_mut(c_idx)
                     .record_known_sig(header.sig_id.get());

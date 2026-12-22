@@ -21,6 +21,12 @@ pub(crate) struct FileSize {
     pub(crate) initial: bool,
 }
 
+impl FileSize {
+    fn is_chunk(&self) -> bool {
+        self.name.starts_with(CHUNK_DIR) && self.name[CHUNK_DIR.len()..].starts_with('/')
+    }
+}
+
 pub(crate) struct Sizes {
     pub(crate) files: Vec<FileSize>,
     /// Main `_bg.wasm`, relative like [`FileSize::name`].
@@ -34,17 +40,23 @@ impl Sizes {
         collect(dir, &mut paths)?;
         paths.sort();
         let mut files = Vec::with_capacity(paths.len());
+        let mut sources = Vec::new();
         for path in paths {
             let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
             let name = relative(dir, &path);
-            let initial = !name.starts_with(&format!("{CHUNK_DIR}/"));
-            files.push(FileSize {
+            let mut file = FileSize {
                 name,
                 raw: bytes.len() as u64,
                 gzip: gzip_len(&bytes),
-                initial,
-            });
+                initial: false,
+            };
+            // `wasm-bindgen` also writes snippets that nothing imports.
+            file.initial = !file.is_chunk() && !file.name.starts_with("snippets/");
+            let is_js = file.name.ends_with("js") && !file.is_chunk();
+            sources.push(if is_js { bytes } else { Vec::new() });
+            files.push(file);
         }
+        mark_imported(&mut files, &sources);
         Ok(Self {
             files,
             main_wasm: relative(dir, main_wasm),
@@ -73,7 +85,11 @@ impl Sizes {
             .max(9);
         let mut out = format!("{:width$}  {:>10}  {:>10}\n", "file", "raw", "gzip");
         for f in &self.files {
-            let lazy = if f.initial { "" } else { "  (on demand)" };
+            let lazy = match (f.initial, f.is_chunk()) {
+                (true, _) => "",
+                (_, true) => "  (on demand)",
+                _ => "  (not loaded)",
+            };
             let _ = writeln!(
                 out,
                 "{:width$}  {:>10}  {:>10}{lazy}",
@@ -110,6 +126,28 @@ impl Sizes {
             .join(",");
         let (raw, gzip) = self.initial();
         format!(r#"{{"files":[{files}],"initial":{{"raw":{raw},"gzip":{gzip}}}}}"#)
+    }
+}
+
+/// Mark the snippets that a loaded script imports, directly or through others.
+fn mark_imported(files: &mut [FileSize], sources: &[Vec<u8>]) {
+    let mut queue: Vec<usize> = (0..files.len()).filter(|&i| files[i].initial).collect();
+    while let Some(from) = queue.pop() {
+        let text = String::from_utf8_lossy(&sources[from]);
+        for i in 0..files.len() {
+            let name = &files[i].name;
+            if files[i].initial || !name.starts_with("snippets/") {
+                continue;
+            }
+            let sibling = name.rsplit_once('/').is_some_and(|(dir, file)| {
+                files[from].name.rsplit_once('/').map(|f| f.0) == Some(dir)
+                    && text.contains(&format!("./{file}"))
+            });
+            if sibling || text.contains(name.as_str()) {
+                files[i].initial = true;
+                queue.push(i);
+            }
+        }
     }
 }
 
@@ -212,7 +250,7 @@ impl Budget {
             test(&format!("{} gzip", main.name), self.wasm_gzip, main.gzip);
         }
         test("initial load gzip", self.initial_gzip, sizes.initial().1);
-        for f in sizes.files.iter().filter(|f| !f.initial) {
+        for f in sizes.files.iter().filter(|f| f.is_chunk()) {
             test(&format!("chunk {} gzip", f.name), self.chunk_gzip, f.gzip);
         }
         over
@@ -303,18 +341,42 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(CHUNK_DIR)).unwrap();
         fs::write(dir.join("app_bg.wasm"), vec![7u8; 4000]).unwrap();
-        fs::write(dir.join("app.js"), "export default 1;".repeat(20)).unwrap();
         fs::write(dir.join("index.html"), "<html></html>").unwrap();
+        let snippets = dir.join("snippets/web-1");
+        fs::create_dir_all(&snippets).unwrap();
+        fs::write(
+            dir.join("app.js"),
+            "import { a } from './snippets/web-1/inline0.js';",
+        )
+        .unwrap();
+        fs::write(
+            snippets.join("inline0.js"),
+            "export * from './inline1.js';\n",
+        )
+        .unwrap();
+        fs::write(snippets.join("inline1.js"), "export let a;\n").unwrap();
+        fs::write(snippets.join("inline2.js"), "unused").unwrap();
         let noise: Vec<u8> = (0..3000u32).map(|i| (i * 7919 % 251) as u8).collect();
         fs::write(dir.join(CHUNK_DIR).join("chart.wasm"), noise).unwrap();
 
         let sizes = Sizes::measure(&dir, &dir.join("app_bg.wasm")).unwrap();
         let names: Vec<_> = sizes.files.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["app.js", "app_bg.wasm", "chunks/chart.wasm"]);
+        assert_eq!(
+            names,
+            [
+                "app.js",
+                "app_bg.wasm",
+                "chunks/chart.wasm",
+                "snippets/web-1/inline0.js",
+                "snippets/web-1/inline1.js",
+                "snippets/web-1/inline2.js"
+            ]
+        );
         assert_eq!(sizes.main().unwrap().raw, 4000);
         assert!(sizes.main().unwrap().gzip < 100);
-        assert_eq!(sizes.initial().0, 4000 + 340);
+        assert_eq!(sizes.initial().0, 4000 + 48 + 30 + 14);
         assert!(sizes.table().contains("(on demand)"));
+        assert_eq!(sizes.table().matches("(not loaded)").count(), 1);
         assert!(Json::parse(&sizes.json()).is_some());
 
         let budget = Budget {

@@ -47,6 +47,11 @@ fn signup() -> View {
 | `submit()` | Marks the form submitted and returns `is_valid()`. |
 | `submitted()` / `reset_submitted()` | The submitted flag. |
 
+A field created inside a `show` branch or a list row belongs to the form only
+while that branch or row exists: closing it removes the field, so it no longer
+affects `is_valid()` and `submit()`. Create the field next to the form if its
+value must survive.
+
 ## `Field<T>`
 
 `Field` is `Copy`. `value: Signal<T>` and `touched: Signal<bool>` are public,

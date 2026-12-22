@@ -84,14 +84,15 @@ impl ShowView {
         untrack(&self.inner.cond)
     }
 
-    /// Build the selected branch's `View`.
+    /// Build the selected branch's `View`. Signals read while building do not
+    /// subscribe the condition's effect.
     #[inline]
     pub fn build_branch(&self, branch: bool) -> View {
         with_owner(self.inner.owner, || {
             if branch {
-                (self.inner.when_true)()
+                untrack(&self.inner.when_true)
             } else if let Some(ref f) = self.inner.when_false {
-                f()
+                untrack(f)
             } else {
                 View::Empty
             }
@@ -212,7 +213,8 @@ where
 
     fn build_row_at(&self, index: usize) -> View {
         let item = self.items.with_untracked(|vec| vec[index].clone());
-        (self.render)(item)
+        // A plain read in a row must not subscribe the whole list.
+        untrack(|| (self.render)(item))
     }
 
     fn for_each_ssr(&self, f: &mut dyn FnMut(View)) {
@@ -287,7 +289,7 @@ where
 
     fn build_row_at(&self, index: usize) -> View {
         let row_sig = self.source.with_untracked(|vec| vec[index]);
-        (self.row)(row_sig)
+        untrack(|| (self.row)(row_sig))
     }
 
     fn for_each_ssr(&self, f: &mut dyn FnMut(View)) {

@@ -153,3 +153,26 @@ fn async_write_after_the_branch_is_gone_is_ignored() {
     assert_eq!(alive_after.get(), Some(false));
     assert!(ui.html().contains("<p>1</p>"), "{}", ui.html());
 }
+
+#[test]
+fn a_plain_read_in_a_row_does_not_subscribe_the_list() {
+    let label = signal(0u32);
+    let keys = Rc::new(Cell::new(0));
+    let counter = keys.clone();
+    let rows = signal((0..100u32).collect::<Vec<_>>());
+    let ui = mount(&for_each(
+        rows,
+        move |n: &u32| {
+            counter.set(counter.get() + 1);
+            *n
+        },
+        move |n| {
+            let snapshot = label.get();
+            text(format!("{n}:{snapshot}"))
+        },
+    ));
+    let before = keys.get();
+    label.set(1);
+    assert_eq!(keys.get(), before);
+    drop(ui);
+}

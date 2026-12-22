@@ -76,3 +76,29 @@ fn many_row_scopes_each_find_their_own_context() {
     root.dispose();
     assert_eq!(drops.get() - after_lookups, 1000);
 }
+
+#[test]
+fn context_provided_in_an_effect_reaches_what_it_creates() {
+    use lumivy_core::{provide_context, signal, untrack, use_context, Effect, Scope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let source = signal(1u32);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let _e = Effect::new_in(Scope::new(), move || {
+        let n = source.get();
+        assert_eq!(use_context::<u32>(), None, "nothing left from the last run");
+        provide_context(n * 10);
+        let own = use_context::<u32>();
+        let quiet = untrack(use_context::<u32>);
+        let log = log.clone();
+        let _ = Effect::new(move || {
+            log.borrow_mut().push((own, quiet, use_context::<u32>()));
+        });
+    });
+    source.set(2);
+    let expect = |n| (Some(n), Some(n), Some(n));
+    assert_eq!(*seen.borrow(), [expect(10), expect(20)]);
+    assert_eq!(use_context::<u32>(), None);
+}

@@ -106,3 +106,35 @@ fn email_rule_edge_cases() {
     let custom = rules::custom(|v: &i32| v % 2 == 0, "odd");
     assert_eq!(custom(&3).as_deref(), Some("odd"));
 }
+
+#[test]
+fn a_field_leaves_the_form_with_its_branch() {
+    use lumivy::{show, testing::mount, view};
+
+    let form = Form::new();
+    let name = form.field("Ada".to_string(), [rules::required("name")]);
+    let company = signal(false);
+    let ui = mount(&show(
+        move || company.get(),
+        move || {
+            let vat = form.field(String::new(), [rules::required("vat")]);
+            view! { <input bind:value={vat.value} /> }
+        },
+    ));
+    let seen = signal(Vec::new());
+    let _e = Effect::new(move || {
+        let valid = form.is_valid();
+        seen.update(|s| s.push(valid));
+    });
+    assert!(form.submit());
+    for _ in 0..3 {
+        company.set(true);
+        assert!(!form.submit(), "the open branch counts");
+        company.set(false);
+        assert!(form.submit(), "the closed branch does not");
+    }
+    assert!(seen.with_untracked(|s| s.len() >= 7 && s.last() == Some(&true)));
+    name.value.set(String::new());
+    assert!(!form.is_valid());
+    drop(ui);
+}

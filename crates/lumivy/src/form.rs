@@ -32,15 +32,20 @@
 //! });
 //! ```
 
-use crate::{signal, Computed, Effect, Signal};
+use crate::{current_scope, signal, Computed, Effect, Signal};
 
 /// A validation rule: `Some(message)` when the value is invalid.
 pub type Rule<T> = Box<dyn Fn(&T) -> Option<String>>;
 
 /// A group of fields that is submitted together. `Copy`.
+///
+/// A field created inside a `show` branch or list row leaves the form when
+/// that branch or row is removed. Create fields next to the form if their
+/// values must survive.
 pub struct Form {
     submitted: Signal<bool>,
-    fields: Signal<Vec<Computed<bool>>>,
+    /// Validity per field, with an id to remove it again.
+    fields: Signal<Vec<(usize, Computed<bool>)>>,
 }
 
 impl Clone for Form {
@@ -94,7 +99,12 @@ impl Form {
             }
         });
         let valid = Computed::new(move || error.with(Option::is_none));
-        self.fields.update(|f| f.push(valid));
+        let fields = self.fields;
+        let id = fields.with_untracked(|f| f.last().map_or(0, |(id, _)| id + 1));
+        fields.update(|f| f.push((id, valid)));
+        if let Some(scope) = current_scope() {
+            scope.on_cleanup(move || fields.update(|f| f.retain(|(i, _)| *i != id)));
+        }
         Field {
             value,
             touched: signal(false),
@@ -106,7 +116,7 @@ impl Form {
 
     /// `true` when every field is valid. Reactive.
     pub fn is_valid(&self) -> bool {
-        self.fields.with(|f| f.iter().all(Computed::get))
+        self.fields.with(|f| f.iter().all(|(_, valid)| valid.get()))
     }
 
     /// `true` after [`submit`](Self::submit). Reactive.
@@ -118,7 +128,7 @@ impl Form {
     pub fn submit(&self) -> bool {
         self.submitted.set(true);
         self.fields
-            .with_untracked(|f| f.iter().all(Computed::get_untracked))
+            .with_untracked(|f| f.iter().all(|(_, valid)| valid.get_untracked()))
     }
 
     /// Hide errors again, e.g. after a successful save.
