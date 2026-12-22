@@ -8,6 +8,7 @@
 - **SSR and hydration fixes**: portals no longer force the nodes around them to be rebuilt, `<script>` / `<style>` text and leading line breaks in `<pre>` survive SSR, islands registered late still hydrate, and streams support a CSP nonce.
 - **Router fixes**: guards cover the start path and ignore extra slashes, modified clicks stay with the browser, query and hash survive back and forward, pages scroll and focus as visitors expect, and active links work below their target.
 - **Tooling fixes**: release builds keep `rustflags` from `.cargo/config.toml`, `lumivy build --hash` puts content hashes into file names, deleted assets leave the output folder, and the dev server knows common file types. Miri covers the view, web and router crates.
+- **Small API gaps**: any language and plurals in `lumivy-i18n`, `batch` with a result, all integer keys, `Transfer` for `HashMap` and longer tuples. Every `unsafe` block outside the core states why it is sound, and a lint keeps it that way. Fresh mounts, hydration and async boundaries share one implementation for replaced regions.
 
 ## Completed (0.4.0, 17 December 2026)
 

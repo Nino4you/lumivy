@@ -72,6 +72,7 @@ fn fmt_u64_buf(mut n: u64, out: &mut [u8; 21]) -> &str {
     let mut i = out.len();
     loop {
         i -= 1;
+        // SAFETY: a `u64` has at most 20 digits, so `i` stays above 0.
         unsafe {
             *out.get_unchecked_mut(i) = b'0' + (n % 10) as u8;
         }
@@ -80,6 +81,7 @@ fn fmt_u64_buf(mut n: u64, out: &mut [u8; 21]) -> &str {
             break;
         }
     }
+    // SAFETY: the bytes from `i` on are ASCII digits.
     unsafe { std::str::from_utf8_unchecked(out.get_unchecked(i..)) }
 }
 
@@ -89,6 +91,7 @@ fn fmt_i64_buf(n: i64, out: &mut [u8; 21]) -> &str {
     let mut i = out.len();
     loop {
         i -= 1;
+        // SAFETY: a `u64` has at most 20 digits, so `i` stays above 0.
         unsafe {
             *out.get_unchecked_mut(i) = b'0' + (x % 10) as u8;
         }
@@ -99,10 +102,12 @@ fn fmt_i64_buf(n: i64, out: &mut [u8; 21]) -> &str {
     }
     if neg {
         i -= 1;
+        // SAFETY: 20 bytes for digits leave one for the sign.
         unsafe {
             *out.get_unchecked_mut(i) = b'-';
         }
     }
+    // SAFETY: the bytes from `i` on are ASCII.
     unsafe { std::str::from_utf8_unchecked(out.get_unchecked(i..)) }
 }
 
@@ -265,7 +270,9 @@ impl BufferedWriter {
 
     fn flush(&self, w: &mut dyn fmt::Write) -> fmt::Result {
         match &self.heap {
+            // SAFETY: only `write_str` fills the buffer, with whole `str`s.
             Some(v) => w.write_str(unsafe { std::str::from_utf8_unchecked(v) }),
+            // SAFETY: only `write_str` fills the buffer, with whole `str`s.
             None => w.write_str(unsafe { std::str::from_utf8_unchecked(&self.stack[..self.len]) }),
         }
     }

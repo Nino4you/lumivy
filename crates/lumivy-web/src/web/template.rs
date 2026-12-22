@@ -301,12 +301,14 @@ fn push_escaped_html(out: &mut String, s: &str, attr: bool) {
             _ => continue,
         };
         if start < i {
+            // SAFETY: `start` and `i` are next to ASCII characters.
             out.push_str(unsafe { s.get_unchecked(start..i) });
         }
         out.push_str(esc);
         start = i + 1;
     }
     if start < s.len() {
+        // SAFETY: `start` is after an ASCII character.
         out.push_str(unsafe { s.get_unchecked(start..) });
     }
 }

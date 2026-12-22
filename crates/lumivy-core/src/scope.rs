@@ -307,7 +307,8 @@ pub fn __hold_effects<R>(f: impl FnOnce() -> R) -> R {
 /// Run `f`, deferring all notifications until it returns.
 /// Coalesces bursts (e.g. a store update touching many signals) into
 /// one effect run per effect. At flush, computeds settle before effects.
-pub fn batch(f: impl FnOnce()) {
+/// Returns the result of `f`.
+pub fn batch<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(target_arch = "wasm32")]
     crate::runtime::enable_batch_hook();
     struct BatchGuard;
@@ -327,7 +328,7 @@ pub fn batch(f: impl FnOnce()) {
         rt.state.set(rt.state.get() + STATE_BATCH_UNIT);
     });
     let _guard = BatchGuard;
-    f();
+    f()
 }
 
 /// Run `f` without subscribing any enclosing [`Effect`](crate::Effect) or

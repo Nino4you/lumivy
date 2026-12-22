@@ -103,6 +103,7 @@ impl Drop for SsrBuf {
     #[inline]
     fn drop(&mut self) {
         if self.on_heap {
+            // SAFETY: on the heap, `ptr`, `len` and `cap` are the parts of a leaked `Vec<u8>`.
             unsafe {
                 drop(Vec::from_raw_parts(self.ptr, self.len, self.cap));
             }
@@ -130,6 +131,8 @@ impl SsrBuf {
             .unwrap_or(need)
             .max(SSR_STACK_CAP * 2);
         if self.on_heap {
+            // SAFETY: on the heap, the fields are the parts of a leaked `Vec<u8>`,
+            // which `self` gets back below.
             let mut vec = unsafe { Vec::from_raw_parts(self.ptr, self.len, self.cap) };
             vec.reserve(new_cap - self.len);
             let mut vec = std::mem::ManuallyDrop::new(vec);
@@ -137,6 +140,7 @@ impl SsrBuf {
             self.cap = vec.capacity();
         } else {
             let mut vec = Vec::<u8>::with_capacity(new_cap);
+            // SAFETY: `new_cap` is above `len`, and the new buffer is a separate one.
             unsafe {
                 std::ptr::copy_nonoverlapping(self.ptr, vec.as_mut_ptr(), self.len);
                 vec.set_len(self.len);
@@ -154,6 +158,7 @@ impl SsrBuf {
         if self.cap - self.len < add {
             self.grow(add);
         }
+        // SAFETY: the buffer has room for the bytes, `grow` made sure of it.
         unsafe {
             std::ptr::copy_nonoverlapping(s.as_ptr(), self.ptr.add(self.len), add);
         }
@@ -165,6 +170,7 @@ impl SsrBuf {
         if self.len == self.cap {
             self.grow(1);
         }
+        // SAFETY: the buffer has room for the bytes, `grow` made sure of it.
         unsafe {
             *self.ptr.add(self.len) = b;
         }
@@ -178,6 +184,7 @@ impl SsrBuf {
         if self.cap - self.len < total {
             self.grow(total);
         }
+        // SAFETY: the buffer has room for the bytes, `grow` made sure of it.
         unsafe {
             let dst = self.ptr.add(self.len);
             *dst = b'<';
@@ -194,6 +201,7 @@ impl SsrBuf {
         if self.cap - self.len < total {
             self.grow(total);
         }
+        // SAFETY: the buffer has room for the bytes, `grow` made sure of it.
         unsafe {
             let dst = self.ptr.add(self.len);
             *dst = b'<';
@@ -209,6 +217,7 @@ impl SsrBuf {
         if self.cap - self.len < total {
             self.grow(total);
         }
+        // SAFETY: the buffer has room for the bytes, `grow` made sure of it.
         unsafe {
             let dst = self.ptr.add(self.len);
             *dst = b'<';
@@ -254,6 +263,8 @@ impl SsrBuf {
     pub(super) fn into_string(self) -> String {
         if self.on_heap {
             let me = std::mem::ManuallyDrop::new(self);
+            // SAFETY: the parts of a leaked `Vec<u8>`; `me` is not dropped. Only whole
+            // `str`s and ASCII bytes are pushed.
             return unsafe {
                 let vec = Vec::from_raw_parts(me.ptr, me.len, me.cap);
                 String::from_utf8_unchecked(vec)
@@ -263,6 +274,7 @@ impl SsrBuf {
             return String::new();
         }
         let mut vec = Vec::with_capacity(self.len);
+        // SAFETY: the capacity is `len`. Only whole `str`s and ASCII bytes are pushed.
         unsafe {
             std::ptr::copy_nonoverlapping(self.ptr, vec.as_mut_ptr(), self.len);
             vec.set_len(self.len);

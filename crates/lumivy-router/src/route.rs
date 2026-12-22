@@ -76,6 +76,7 @@ impl<'a> StackSegs<'a> {
             while i < bytes.len() && bytes[i] != b'/' {
                 i += 1;
             }
+            // SAFETY: `start` and `i` are at `/` or the ends, so on char boundaries.
             let seg = unsafe { rest.get_unchecked(start..i) };
             if let Some(ref mut v) = heap {
                 v.push(seg);
@@ -85,6 +86,7 @@ impl<'a> StackSegs<'a> {
             } else {
                 let mut v = Vec::with_capacity(24);
                 let init =
+                    // SAFETY: all 16 slots are written once `len` is 16.
                     unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const &'a str, 16) };
                 v.extend_from_slice(init);
                 v.push(seg);
@@ -101,6 +103,7 @@ impl<'a> StackSegs<'a> {
     #[inline]
     pub(crate) fn parse(path: &'a str) -> Self {
         let clean = match path.as_bytes().iter().position(|&b| b == b'?' || b == b'#') {
+            // SAFETY: `q` is the position of an ASCII byte.
             Some(q) => unsafe { path.get_unchecked(..q) },
             None => path,
         };
@@ -110,6 +113,7 @@ impl<'a> StackSegs<'a> {
     #[inline]
     pub(crate) fn as_slice(&self) -> &[&'a str] {
         match self {
+            // SAFETY: the first `len` slots are written.
             Self::Inline { buf, len } => unsafe {
                 std::slice::from_raw_parts(buf.as_ptr() as *const &'a str, *len)
             },

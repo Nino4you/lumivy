@@ -7,37 +7,12 @@
 
 use crate::backend::{finish_region_update, DomBackend, NsGuard};
 use crate::hydrate::hydrate_view;
+use crate::region::{new_region, take_region, Shared};
 use lumivy_core::{__hold_effects, Scope};
 use lumivy_view::{AsyncSuspenseView, ViewThunk};
-use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
-use std::rc::Rc;
 use std::task::{Context, Poll};
-
-struct Region<N> {
-    scope: Option<Scope>,
-    nodes: Vec<N>,
-}
-
-type Shared<N> = Rc<RefCell<Region<N>>>;
-
-fn new_region<N>(scope: Option<Scope>, nodes: Vec<N>) -> Shared<N> {
-    Rc::new(RefCell::new(Region { scope, nodes }))
-}
-
-fn take_region<B: DomBackend>(backend: &B, region: &Shared<B::Node>) {
-    let (old_scope, old_nodes) = {
-        let mut r = region.borrow_mut();
-        (r.scope.take(), std::mem::take(&mut r.nodes))
-    };
-    if let Some(sc) = old_scope {
-        sc.dispose_all();
-    }
-    for n in old_nodes {
-        backend.remove_node(&n);
-    }
-}
 
 /// Remove the region's current nodes when its owner goes away.
 fn clean_on_dispose<B: DomBackend>(backend: &B, region: &Shared<B::Node>, owner: Scope) {

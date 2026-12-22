@@ -1,7 +1,6 @@
-use crate::backend::{
-    finish_region_update, svg_ns_for, DomBackend, HydrateCursor, KeyMap, NsGuard, RowEntry,
-};
+use crate::backend::{svg_ns_for, DomBackend, HydrateCursor, KeyMap, NsGuard, RowEntry};
 use crate::reconcile::{reconcile_keyed_rows, ListState};
+use crate::region::{new_region, region_nodes, watch_dynamic, watch_show, Region};
 use lumivy_core::{untrack, Effect, Scope};
 use lumivy_view::template::walk_op;
 use lumivy_view::{
@@ -57,68 +56,15 @@ fn hydrate_show<B: DomBackend>(
     cursor: &mut Option<B::Node>,
     scope: Scope,
 ) -> Vec<B::Node> {
-    let sv = sv.clone();
-    let backend = backend.clone();
-    let svg = backend.svg_ns();
     let branch = untrack(|| sv.eval_cond_tracked());
-    let init_scope = scope.child();
-    let sub_view = init_scope.run(|| sv.build_branch(branch));
-    let init_nodes =
-        init_scope.run(|| hydrate_view(&backend, &sub_view, parent, cursor, init_scope));
+    let sc = scope.child();
+    let view = sc.run(|| sv.build_branch(branch));
+    let nodes = sc.run(|| hydrate_view(backend, &view, parent, cursor, sc));
     let anchor = backend.create_text("");
     backend.insert_before_in_parent(parent, &anchor, cursor.as_ref());
-    let anchor_ref = anchor.clone();
-
-    struct ShowState<N> {
-        last_branch: Option<bool>,
-        branch_scope: Option<Scope>,
-        nodes: Vec<N>,
-    }
-
-    let state = Rc::new(RefCell::new(ShowState {
-        last_branch: Some(branch),
-        branch_scope: Some(init_scope),
-        nodes: init_nodes.clone(),
-    }));
-    let state_eff = state.clone();
-
-    let _ = Effect::new_in(scope, move || {
-        let _ns = NsGuard::enter(&backend, svg);
-        let next = sv.eval_cond_tracked();
-        let (old_scope, old_nodes) = {
-            let mut st = state_eff.borrow_mut();
-            if st.last_branch == Some(next) {
-                return;
-            }
-            st.last_branch = Some(next);
-            (st.branch_scope.take(), std::mem::take(&mut st.nodes))
-        };
-
-        if let Some(sc) = old_scope {
-            sc.dispose_all();
-        }
-        for n in old_nodes {
-            backend.remove_node(&n);
-        }
-
-        let next_scope = scope.child();
-        let sub_view = next_scope.run(|| sv.build_branch(next));
-        let new_nodes = next_scope.run(|| backend.build_view(&sub_view, next_scope));
-
-        if backend.has_parent(&anchor_ref) {
-            for n in &new_nodes {
-                backend.insert_before_anchor(&anchor_ref, n, &anchor_ref);
-            }
-            finish_region_update(&backend, &anchor_ref);
-        }
-
-        let mut st = state_eff.borrow_mut();
-        st.branch_scope = Some(next_scope);
-        st.nodes = new_nodes;
-    });
-
-    let mut out = init_nodes;
-    out.push(anchor);
+    let region = new_region(Some(sc), nodes);
+    let out = region_nodes(&region, anchor.clone());
+    watch_show(backend, sv, &region, &anchor, scope, Some(branch));
     out
 }
 
@@ -129,75 +75,33 @@ fn hydrate_dynamic_view<B: DomBackend>(
     cursor: &mut Option<B::Node>,
     scope: Scope,
 ) -> Vec<B::Node> {
-    let dv = dv.clone();
-    let backend = backend.clone();
-    let svg = backend.svg_ns();
     let anchor = backend.create_text("");
-    let anchor_ref = anchor.clone();
-
-    struct DynViewState<N> {
-        branch_scope: Option<Scope>,
-        nodes: Vec<N>,
-    }
-
-    let state = Rc::new(RefCell::new(DynViewState {
-        branch_scope: None,
-        nodes: Vec::new(),
-    }));
-    let state_eff = state.clone();
-    let hydrate_cursor: HydrateCursor<B::Node> =
+    let region = new_region(None, Vec::new());
+    let place: HydrateCursor<B::Node> =
         Rc::new(RefCell::new(Some((parent.clone(), cursor.take()))));
-    let hydrate_cursor_eff = hydrate_cursor.clone();
-
-    let _ = Effect::new_in(scope, move || {
-        let _ns = NsGuard::enter(&backend, svg);
-        let first_init = hydrate_cursor_eff.borrow_mut().take();
-        if let Some((init_parent, mut init_cur)) = first_init {
-            let next_scope = scope.child();
-            let sub_view = next_scope.run(|| dv.build());
-            let new_nodes = next_scope
-                .run(|| hydrate_view(&backend, &sub_view, &init_parent, &mut init_cur, next_scope));
-            backend.insert_before_in_parent(&init_parent, &anchor_ref, init_cur.as_ref());
-            let mut st = state_eff.borrow_mut();
-            st.branch_scope = Some(next_scope);
-            st.nodes = new_nodes;
-            *hydrate_cursor_eff.borrow_mut() = Some((init_parent, init_cur));
-            return;
+    let fill = {
+        let (backend, dv) = (backend.clone(), dv.clone());
+        let (region, anchor, place) = (region.clone(), anchor.clone(), place.clone());
+        move || {
+            let Some((parent, mut cursor)) = place.borrow_mut().take() else {
+                return;
+            };
+            let sc = scope.child();
+            let view = sc.run(|| dv.build());
+            let nodes = sc.run(|| hydrate_view(&backend, &view, &parent, &mut cursor, sc));
+            backend.insert_before_in_parent(&parent, &anchor, cursor.as_ref());
+            *region.borrow_mut() = Region {
+                scope: Some(sc),
+                nodes,
+            };
+            *place.borrow_mut() = Some((parent, cursor));
         }
-
-        let (old_scope, old_nodes) = {
-            let mut st = state_eff.borrow_mut();
-            (st.branch_scope.take(), std::mem::take(&mut st.nodes))
-        };
-        if let Some(sc) = old_scope {
-            sc.dispose_all();
-        }
-        for n in old_nodes {
-            backend.remove_node(&n);
-        }
-
-        let next_scope = scope.child();
-        let sub_view = next_scope.run(|| dv.build());
-        let new_nodes = next_scope.run(|| backend.build_view(&sub_view, next_scope));
-        if backend.has_parent(&anchor_ref) {
-            for n in &new_nodes {
-                backend.insert_before_anchor(&anchor_ref, n, &anchor_ref);
-            }
-            finish_region_update(&backend, &anchor_ref);
-        }
-
-        let mut st = state_eff.borrow_mut();
-        st.branch_scope = Some(next_scope);
-        st.nodes = new_nodes;
-    });
-
-    if let Some((_, updated_cur)) = hydrate_cursor.borrow_mut().take() {
-        *cursor = updated_cur;
+    };
+    watch_dynamic(backend, dv, &region, &anchor, scope, Some(Box::new(fill)));
+    if let Some((_, rest)) = place.borrow_mut().take() {
+        *cursor = rest;
     }
-
-    let mut out = state.borrow().nodes.clone();
-    out.push(anchor);
-    out
+    region_nodes(&region, anchor)
 }
 
 fn hydrate_keyed_list<B: DomBackend>(

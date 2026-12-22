@@ -63,6 +63,7 @@ fn emit_walk_args<'a, const ROW_OWNED_CLICKS: bool>(
     let mut root_ref: Option<ArenaRef> = None;
 
     while wi < walk.len() {
+        // SAFETY: `wi < walk.len()`.
         let op = unsafe { *walk.get_unchecked(wi) };
         wi += 1;
         match op {
@@ -85,6 +86,7 @@ fn emit_walk_args<'a, const ROW_OWNED_CLICKS: bool>(
                 }
                 let id = r.id() as usize;
                 std::mem::forget(r);
+                // SAFETY: `id` is a live `ArenaRef`, so it is in the table.
                 unsafe {
                     *b.ref_counts.get_unchecked_mut(id) -= 1;
                 }
@@ -385,6 +387,7 @@ pub(super) fn try_instantiate_in_batch(
         let tpl_id = b.lookup_or_register_static_tpl(tpl.html, tpl.walk);
         if let Some((last_id, count_pos, last_end)) = b.last_inst {
             if last_id == tpl_id && last_end == b.ops.len() {
+                // SAFETY: `count_pos` was the length of `ops` after a push that is still there.
                 unsafe {
                     *b.ops.get_unchecked_mut(count_pos) += 1;
                 }

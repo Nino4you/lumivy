@@ -163,6 +163,7 @@ impl Router {
                 impl Drop for DropParams<'_> {
                     fn drop(&mut self) {
                         for item in &mut self.buf[..self.len] {
+                            // SAFETY: the first `len` slots are written and dropped only here.
                             unsafe { item.assume_init_drop() };
                         }
                     }
@@ -171,6 +172,7 @@ impl Router {
                     buf: stack_params,
                     len: param_count,
                 };
+                // SAFETY: the loop above wrote the first `param_count` slots.
                 let slice = unsafe {
                     std::slice::from_raw_parts(
                         guard.buf.as_ptr() as *const (&'a str, Cow<'a, str>),

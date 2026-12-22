@@ -74,10 +74,12 @@ impl StaticChildren {
                 let mask = slots.len() - 1;
                 let mut idx = (h as usize) & mask;
                 loop {
+                    // SAFETY: `mask` is `slots.len() - 1`.
                     let e_idx = unsafe { *slots.get_unchecked(idx) };
                     if e_idx == INVALID_IDX {
                         return None;
                     }
+                    // SAFETY: slots hold `INVALID_IDX` or an index into `entries`.
                     let (eh, ref k, child) = unsafe { entries.get_unchecked(e_idx as usize) };
                     if *eh == h && k.as_ref() == seg {
                         return Some(*child);
@@ -159,6 +161,7 @@ fn next_seg<'a>(path: &'a str, bytes: &'a [u8], pos: &mut usize) -> Option<(&'a 
     let len = bytes.len();
     let mut i = *pos;
     while i < len {
+        // SAFETY: `i < len`.
         let b = unsafe { *bytes.get_unchecked(i) };
         if b == b'/' {
             i += 1;
@@ -176,6 +179,7 @@ fn next_seg<'a>(path: &'a str, bytes: &'a [u8], pos: &mut usize) -> Option<(&'a 
     let start = i;
     let mut has_pct = false;
     while i < len {
+        // SAFETY: `i < len`.
         let b = unsafe { *bytes.get_unchecked(i) };
         // Letters are above `?` and take only the first comparison.
         if b <= b'?' && (b == b'/' || b == b'?' || b == b'#') {
@@ -184,7 +188,9 @@ fn next_seg<'a>(path: &'a str, bytes: &'a [u8], pos: &mut usize) -> Option<(&'a 
         has_pct |= b == b'%';
         i += 1;
     }
+    // SAFETY: `start` and `i` are next to an ASCII byte or at the end.
     let seg = unsafe { path.get_unchecked(start..i) };
+    // SAFETY: `i < len` is checked first.
     *pos = if i < len && unsafe { *bytes.get_unchecked(i) } != b'/' {
         len
     } else {
@@ -270,6 +276,7 @@ impl RouteTrie {
 
     #[inline(always)]
     pub(crate) fn lookup_static(&self, node_idx: usize, raw_seg: &str) -> Option<u32> {
+        // SAFETY: node indices come from `build` and stay in range.
         let node = unsafe { self.nodes.get_unchecked(node_idx) };
         if node.static_children.is_empty() {
             return None;
@@ -306,6 +313,7 @@ impl RouteTrie {
         let mut param_count = 0usize;
 
         loop {
+            // SAFETY: node indices come from `build` and stay in range.
             let node = unsafe { self.nodes.get_unchecked(node_idx) };
             if node.wildcard != INVALID_IDX {
                 return StreamOutcome::Fallback;
@@ -350,6 +358,7 @@ impl RouteTrie {
         mut depth: usize,
     ) -> Option<u32> {
         loop {
+            // SAFETY: node indices come from `build` and stay in range.
             let node = unsafe { self.nodes.get_unchecked(node_idx) };
             if depth == have.len() {
                 if node.terminal != INVALID_IDX {

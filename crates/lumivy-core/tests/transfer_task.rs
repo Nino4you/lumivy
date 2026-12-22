@@ -199,3 +199,29 @@ struct Point {
     x: u32,
 }
 transfer!(Point { x });
+
+#[test]
+fn hash_maps_and_long_tuples_round_trip() {
+    let map: std::collections::HashMap<String, u8> = [("b", 2), ("a", 1), ("c", 3)]
+        .map(|(k, v)| (k.to_string(), v))
+        .into();
+    let json = map.to_transfer();
+    assert_eq!(json, r#"{"a":1,"b":2,"c":3}"#);
+    assert_eq!(Transfer::from_transfer(&json), Some(map));
+
+    let eight = (1u8, true, 'x', 4i64, "s".to_string(), 6.5f64, (), Some(8u8));
+    let json = eight.to_transfer();
+    assert_eq!(json, r#"[1,true,"x",4,"s",6.5,null,8]"#);
+    assert_eq!(Transfer::from_transfer(&json), Some(eight));
+}
+
+#[test]
+fn batch_returns_the_result() {
+    let n = lumivy_core::signal(1);
+    let old = lumivy_core::batch(|| {
+        let old = n.get_untracked();
+        n.set(2);
+        old
+    });
+    assert_eq!((old, n.get_untracked()), (1, 2));
+}

@@ -4,6 +4,8 @@
 //! current-path signal. Matching scans borrowed segments with zero
 //! allocations on misses and allocates `Params` only for the winner.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 #[cfg(target_arch = "wasm32")]
 pub mod browser;
 mod encoding;

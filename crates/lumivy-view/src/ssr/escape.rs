@@ -28,6 +28,7 @@ pub(super) fn find_html_special(bytes: &[u8]) -> Option<usize> {
 
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     if len >= 16 {
+        // SAFETY: SSE2 is enabled at compile time and `len >= 16`.
         return unsafe { find_html_special_sse2(bytes) };
     }
 
@@ -36,6 +37,7 @@ pub(super) fn find_html_special(bytes: &[u8]) -> Option<usize> {
     if len >= 8 {
         let ptr = bytes.as_ptr();
         while i + 8 <= len {
+            // SAFETY: `i + 8 <= len`, and `[u8; 8]` has no alignment.
             let word = u64::from_ne_bytes(unsafe { *(ptr.add(i) as *const [u8; 8]) });
             let hit = swar_has_special(word);
             if hit != 0 {
@@ -45,6 +47,7 @@ pub(super) fn find_html_special(bytes: &[u8]) -> Option<usize> {
         }
         if i < len {
             let tail = len - 8;
+            // SAFETY: `len >= 8`, so the last 8 bytes are in range.
             let word = u64::from_ne_bytes(unsafe { *(ptr.add(tail) as *const [u8; 8]) });
             let hit = swar_has_special(word);
             if hit != 0 {
@@ -58,6 +61,7 @@ pub(super) fn find_html_special(bytes: &[u8]) -> Option<usize> {
     }
 
     while i < len {
+        // SAFETY: `i < len`.
         if HTML_SPECIAL_LUT[unsafe { *bytes.get_unchecked(i) } as usize] != 0 {
             return Some(i);
         }
@@ -68,6 +72,7 @@ pub(super) fn find_html_special(bytes: &[u8]) -> Option<usize> {
 
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 #[inline]
+// SAFETY: callers need SSE2 and `bytes.len() >= 16`.
 unsafe fn find_html_special_sse2(bytes: &[u8]) -> Option<usize> {
     use std::arch::x86_64::{
         __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128, _mm_set1_epi8,

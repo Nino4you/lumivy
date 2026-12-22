@@ -16,6 +16,8 @@
 //! assert_eq!(render_to_string(&v), "<p class=\"greeting\">Hallo Welt</p>");
 //! ```
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 mod attr;
 mod builder;
 mod control;

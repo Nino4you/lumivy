@@ -6,32 +6,52 @@
 //! source of truth, `t()` for an untracked snapshot, `t_tracked()`
 //! for use inside an effect/computed, fallback chain
 //! active locale -> fallback locale -> key verbatim, and plain
-//! `{name}` interpolation via [`interpolate_tpl`]. No dictionary
-//! `Computed`, live-signal cache, plurals, or locale formatting
-//! (deferred in the design doc, section 13).
+//! `{name}` interpolation via [`interpolate_tpl`] and plurals via
+//! [`I18n::t_plural`]. No dictionary `Computed`, live-signal cache or
+//! locale formatting.
 
 use lumivy_core::{signal, Signal};
 use std::collections::HashMap;
 use std::fmt;
 
-/// A shipped language. `#[non_exhaustive]`: adding one is an additive
-/// variant plus its dictionary entries.
+/// A language: one of the built-in ones, or any other as
+/// [`Locale::Other`]. Create it with [`Locale::new`], then `en` and `de`
+/// always become their own variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Locale {
     #[default]
     En,
     De,
+    /// Any other language by its BCP 47 tag, for example `"fr"` or `"pt-BR"`.
+    Other(&'static str),
 }
 
 impl Locale {
-    /// Every variant, for parity checks over dictionary tables.
+    /// The built-in locales, for parity checks over dictionary tables.
     pub const ALL: [Locale; 2] = [Locale::En, Locale::De];
+
+    /// The locale for `tag`, written the way your dictionary uses it.
+    ///
+    /// ```rust
+    /// use lumivy_i18n::Locale;
+    ///
+    /// assert_eq!(Locale::new("fr"), Locale::Other("fr"));
+    /// assert_eq!(Locale::new("de"), Locale::De);
+    /// ```
+    pub fn new(tag: &'static str) -> Locale {
+        match tag {
+            "en" => Locale::En,
+            "de" => Locale::De,
+            _ => Locale::Other(tag),
+        }
+    }
 
     /// Parse a BCP 47 tag by its primary subtag: `"de-DE"` and
     /// `"de-AT"` are `De`, `"en-US"` is `En`. Case-insensitive;
     /// `_` is accepted as a separator too. Unknown or empty
-    /// input is `None` — the caller picks the fallback.
+    /// input is `None` — the caller picks the fallback. Knows only the
+    /// built-in locales, see [`I18n::find_locale`] for your own.
     pub fn parse(tag: &str) -> Option<Locale> {
         let primary = tag.trim().split(['-', '_']).next().unwrap_or("");
         if primary.eq_ignore_ascii_case("en") {
@@ -43,11 +63,99 @@ impl Locale {
         }
     }
 
-    /// BCP 47 primary tag: `"en"` or `"de"`.
+    /// The BCP 47 tag: `"en"`, `"de"` or the one of [`Locale::Other`].
     pub fn as_str(&self) -> &'static str {
         match self {
             Locale::En => "en",
             Locale::De => "de",
+            Locale::Other(tag) => tag,
+        }
+    }
+}
+
+/// The CLDR plural categories, the last part of a plural key such as
+/// `"items.one"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Plural {
+    Zero,
+    One,
+    Two,
+    Few,
+    Many,
+    Other,
+}
+
+impl Plural {
+    /// The category of the whole number `n` in `locale`. Languages without
+    /// their own rule here use the English one: `One` for 1, else `Other`.
+    pub fn of(locale: Locale, n: u64) -> Plural {
+        use Plural::*;
+        let tag = locale.as_str();
+        let lang = tag.split(['-', '_']).next().unwrap_or(tag);
+        let (d, h) = (n % 10, n % 100);
+        let teen = (11..=19).contains(&h);
+        let few = (2..=4).contains(&d) && !(12..=14).contains(&h);
+        match lang {
+            "ja" | "zh" | "ko" | "vi" | "th" | "id" | "ms" | "lo" | "my" | "km" => Other,
+            "pt" if tag.eq_ignore_ascii_case("pt-PT") && n != 1 => Other,
+            "fr" | "pt" | "hy" | "hi" | "bn" | "fa" | "am" if n <= 1 => One,
+            "ru" | "uk" | "be" => match d {
+                1 if h != 11 => One,
+                _ if few => Few,
+                _ => Many,
+            },
+            "pl" => match n {
+                1 => One,
+                _ if few => Few,
+                _ => Many,
+            },
+            "sr" | "hr" | "bs" => match d {
+                1 if h != 11 => One,
+                _ if few => Few,
+                _ => Other,
+            },
+            "cs" | "sk" if (2..=4).contains(&n) => Few,
+            "sl" => match h {
+                1 => One,
+                2 => Two,
+                3 | 4 => Few,
+                _ => Other,
+            },
+            "lt" => match d {
+                1 if !teen => One,
+                2..=9 if !teen => Few,
+                _ => Other,
+            },
+            "lv" => match d {
+                _ if d == 0 || teen => Zero,
+                1 => One,
+                _ => Other,
+            },
+            "ro" if n != 1 && (n == 0 || (1..=19).contains(&h)) => Few,
+            "ar" => match (n, h) {
+                (0, _) => Zero,
+                (1, _) => One,
+                (2, _) => Two,
+                (_, 3..=10) => Few,
+                (_, 11..) => Many,
+                _ => Other,
+            },
+            "he" if n == 2 => Two,
+            _ if n == 1 => One,
+            _ => Other,
+        }
+    }
+
+    /// The key part: `"zero"`, `"one"`, `"two"`, `"few"`, `"many"`, `"other"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Plural::Zero => "zero",
+            Plural::One => "one",
+            Plural::Two => "two",
+            Plural::Few => "few",
+            Plural::Many => "many",
+            Plural::Other => "other",
         }
     }
 }
@@ -204,6 +312,81 @@ impl I18n {
         interpolate_tpl(self.lookup_str(self.locale.get(), key), params)
     }
 
+    /// Untracked plural lookup: the template under `key` plus the category
+    /// of `n`, for example `"items.one"`, else `"items.other"`. `{n}` is the
+    /// number, `params` fill the other placeholders.
+    ///
+    /// ```rust
+    /// use lumivy_i18n::{I18n, Locale};
+    ///
+    /// let pl = Locale::new("pl");
+    /// let i18n = I18n::with_entries(pl, Locale::En, &[
+    ///     (pl, "files.one", "{n} plik"),
+    ///     (pl, "files.few", "{n} pliki"),
+    ///     (pl, "files.many", "{n} plików"),
+    ///     (Locale::En, "users.one", "{n} user"),
+    ///     (Locale::En, "users.other", "{n} users"),
+    /// ]);
+    /// assert_eq!(i18n.t_plural("files", 3, &[]), "3 pliki");
+    /// assert_eq!(i18n.t_plural("files", 5, &[]), "5 plików");
+    /// // Missing in Polish: the fallback locale with its own rule.
+    /// assert_eq!(i18n.t_plural("users", 5, &[]), "5 users");
+    /// ```
+    pub fn t_plural(&self, key: &str, n: u64, params: &[(&str, String)]) -> String {
+        self.plural(self.current_locale(), key, n, params)
+    }
+
+    /// Tracked [`I18n::t_plural`].
+    pub fn t_tracked_plural(&self, key: &str, n: u64, params: &[(&str, String)]) -> String {
+        self.plural(self.locale.get(), key, n, params)
+    }
+
+    fn plural(&self, active: Locale, key: &str, n: u64, params: &[(&str, String)]) -> String {
+        for locale in [active, self.fallback] {
+            for cat in [Plural::of(locale, n), Plural::Other] {
+                if let Some(tpl) = self.raw(locale, &[key, ".", cat.as_str()].concat()) {
+                    let mut all = vec![("n", n.to_string())];
+                    all.extend(params.iter().cloned());
+                    return interpolate_tpl(tpl, &all);
+                }
+            }
+        }
+        key.to_owned()
+    }
+
+    /// The dictionary's locale for a browser or `Accept-Language` tag: the
+    /// same tag, else one with the same language. Case and `_` do not matter.
+    ///
+    /// ```rust
+    /// use lumivy_i18n::{I18n, Locale};
+    ///
+    /// let fr = Locale::new("fr");
+    /// let i18n = I18n::with_entries(fr, Locale::En, &[(fr, "hi", "Salut")]);
+    /// assert_eq!(i18n.find_locale("fr-CH"), Some(fr));
+    /// assert_eq!(i18n.find_locale("it"), None);
+    /// ```
+    pub fn find_locale(&self, tag: &str) -> Option<Locale> {
+        let norm = |t: &str| t.trim().to_ascii_lowercase().replace('_', "-");
+        let lang = |t: &str| t.split('-').next().unwrap_or("").to_owned();
+        let want = norm(tag);
+        let mut best: Option<(bool, String, Locale)> = None;
+        for (locale, _) in self.dict.keys() {
+            let have = norm(locale.as_str());
+            if lang(&have) != lang(&want) {
+                continue;
+            }
+            // Exact first, then the shortest and first tag, whatever the map order.
+            let rank = (have != want, have, *locale);
+            let better = best.as_ref().map_or(true, |b| {
+                (rank.0, rank.1.len(), &rank.1) < (b.0, b.1.len(), &b.1)
+            });
+            if better {
+                best = Some(rank);
+            }
+        }
+        best.map(|(_, _, locale)| locale)
+    }
+
     fn lookup_str<'a>(&self, locale: Locale, key: &'a str) -> &'a str {
         if let Some(tpl) = self.raw(locale, key) {
             return tpl;
@@ -280,6 +463,115 @@ mod tests {
         assert_eq!(Locale::parse("fr-FR"), None);
         assert_eq!(Locale::parse("-DE"), None);
         assert_eq!(Locale::parse("english"), None);
+    }
+
+    #[test]
+    fn plural_categories_follow_cldr() {
+        let check = |tag: &'static str, want: &[(&str, &[u64])]| {
+            for (cat, numbers) in want {
+                for n in *numbers {
+                    let got = Plural::of(Locale::new(tag), *n).as_str();
+                    assert_eq!(got, *cat, "{tag} {n}");
+                }
+            }
+        };
+        check("en", &[("one", &[1]), ("other", &[0, 2, 11, 21])]);
+        check("ja", &[("other", &[0, 1, 2])]);
+        check("pt-PT", &[("one", &[1]), ("other", &[0, 2])]);
+        check("pt-BR", &[("one", &[0, 1]), ("other", &[2, 10])]);
+        check(
+            "ru",
+            &[
+                ("one", &[1, 21, 101]),
+                ("few", &[2, 24, 103]),
+                ("many", &[0, 5, 11, 12, 14, 111, 112]),
+            ],
+        );
+        check(
+            "pl",
+            &[("one", &[1]), ("few", &[2, 22]), ("many", &[0, 12, 21])],
+        );
+        check(
+            "cs",
+            &[("one", &[1]), ("few", &[2, 4]), ("other", &[0, 5, 22])],
+        );
+        check(
+            "sl",
+            &[
+                ("one", &[1, 101]),
+                ("two", &[2, 102]),
+                ("few", &[3, 4]),
+                ("other", &[0, 5]),
+            ],
+        );
+        check(
+            "lt",
+            &[
+                ("one", &[1, 21]),
+                ("few", &[2, 29]),
+                ("other", &[0, 10, 11, 15]),
+            ],
+        );
+        check(
+            "lv",
+            &[
+                ("zero", &[0, 10, 11, 30]),
+                ("one", &[1, 21]),
+                ("other", &[2, 22]),
+            ],
+        );
+        check(
+            "ro",
+            &[
+                ("one", &[1]),
+                ("few", &[0, 2, 19, 101]),
+                ("other", &[20, 100]),
+            ],
+        );
+        check(
+            "ar",
+            &[
+                ("zero", &[0]),
+                ("one", &[1]),
+                ("two", &[2]),
+                ("few", &[3, 110]),
+                ("many", &[11, 99]),
+                ("other", &[100, 102]),
+            ],
+        );
+        check("he", &[("one", &[1]), ("two", &[2]), ("other", &[0, 20])]);
+    }
+
+    #[test]
+    fn other_locales_switch_and_match_browser_tags() {
+        let (fr, pt, br) = (
+            Locale::new("fr"),
+            Locale::new("pt-PT"),
+            Locale::new("pt-BR"),
+        );
+        let i18n = I18n::with_entries(
+            Locale::En,
+            Locale::En,
+            &[
+                (Locale::En, "hi", "Hi {name}"),
+                (fr, "hi", "Salut {name}"),
+                (pt, "hi", "Oi"),
+                (br, "hi", "Opa"),
+                (fr, "n.one", "{n} chose de {who}"),
+            ],
+        );
+        i18n.set_locale(i18n.find_locale("FR_ca").unwrap());
+        assert_eq!(i18n.t_with("hi", &[("name", "Zoé".into())]), "Salut Zoé");
+        assert_eq!(
+            i18n.t_plural("n", 0, &[("who", "Zoé".into())]),
+            "0 chose de Zoé"
+        );
+        assert_eq!(i18n.t_tracked_plural("n", 2, &[]), "n");
+        assert_eq!(i18n.find_locale("pt-br"), Some(br));
+        assert_eq!(i18n.find_locale("pt"), Some(br));
+        assert_eq!(i18n.find_locale("en-GB"), Some(Locale::En));
+        assert_eq!(i18n.find_locale(""), None);
+        assert_eq!(br.to_string(), "pt-BR");
     }
 
     #[test]
