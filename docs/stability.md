@@ -68,6 +68,7 @@ change, and what has to happen before 1.0 freezes the API.
 | --- | --- |
 | Stable | Re-exports of the stable items above, `testing` |
 | Provisional | `render_page`, `RenderedPage` — new after 0.4 |
+| Provisional | `mutation`, `Mutation`, `optimistic`, `Optimistic`, `Resource::revalidate`, `ServerFns::respond_form`, `Rejected` — new after 0.4 |
 | Provisional | `form`, `server` (`ServerFns`, `ServerFnError`, `ServerFnErrorKind`), `server_fn!`, `hot_signal` — new in 0.3 |
 | Provisional | `server::context`, `ServerContext`, `Cookie`, `ServerFns::respond` — new after 0.4 |
 | Provisional | `testing::mount`, `TestMount`, `DomOps`, `assert_updates!` — new in 0.4 |

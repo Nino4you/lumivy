@@ -52,6 +52,8 @@ pub use thin_vec::{__ThinConsume, concat_string as __concat_string};
 
 pub use computed::{computed, Computed};
 pub use effect::{effect, Effect};
+#[doc(hidden)]
+pub use resource::__FetchMarks;
 pub use resource::{
     create_hydrated_resource, create_hydrated_transfer_resource, create_resource,
     create_resource_with_initial, Resource, ResourceSetter, ResourceState,
@@ -60,7 +62,7 @@ pub use resume::resumable_signal;
 #[doc(hidden)]
 pub use resume::{__ResumeState, __with_resume_capture, __with_resume_state};
 #[doc(hidden)]
-pub use scope::{__building, __hold_effects, __owner_scope, __ssr_scope, __turn};
+pub use scope::{__building, __hold_effects, __owner_scope, __runtime_alive, __ssr_scope, __turn};
 pub use scope::{
     batch, current_scope, provide_context, untrack, use_context, with_ssr_scope, Scope,
 };

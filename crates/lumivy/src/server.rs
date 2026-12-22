@@ -29,8 +29,15 @@
 //! ```
 
 mod context;
+mod post;
 
 pub use context::{context, Cookie, ResponseHead, SameSite, ServerContext};
+pub use post::Rejected;
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
+pub use post::{__form_arg, __is_form};
+#[doc(hidden)]
+pub use post::{__rejected, __FN_FIELD};
 
 use crate::Transfer;
 use lumivy_core::transfer::{write_json_str, JsonReader};
@@ -282,7 +289,8 @@ fn unreadable(path: &str, status: u16) -> ServerFnError {
 /// `From<ServerFnError>`. [`ServerFnError`](crate::server::ServerFnError) itself is
 /// the simplest `E`. The body only compiles on native targets; in the browser the same signature sends a
 /// request. The macro also defines a module with the function's name that
-/// holds `PATH` and, on native targets, `route()`.
+/// holds `PATH` and, on native targets, `route()`. For plain HTML forms it has
+/// `form_input()` and `rejected()`, see [`Rejected`](crate::server::Rejected).
 ///
 /// The future of the body must be `Send`, so it runs on threaded servers.
 #[macro_export]
@@ -305,13 +313,26 @@ macro_rules! server_fn {
             $crate::server::__call::<$ok, $err>($name::PATH, body).await
         }
 
-        #[allow(non_snake_case, dead_code)]
+        #[allow(non_snake_case, dead_code, private_interfaces)]
         $vis mod $name {
             #[allow(unused_imports)]
             use super::*;
 
             /// HTTP path of this server function.
             pub const PATH: &str = concat!("/_lumivy/fn/", module_path!());
+
+            /// Hidden input that sends a plain `<form method="post">` to this
+            /// function when WASM is not running.
+            pub fn form_input() -> $crate::View {
+                $crate::view! {
+                    <input type="hidden" name={$crate::server::__FN_FIELD} value={PATH} />
+                }
+            }
+
+            /// The error of a plain form that this function refused.
+            pub fn rejected() -> Option<$crate::server::Rejected<$err>> {
+                $crate::server::__rejected(PATH)
+            }
 
             /// Route for [`ServerFns`]($crate::server::ServerFns).
             #[cfg(not(target_arch = "wasm32"))]
@@ -326,6 +347,11 @@ macro_rules! server_fn {
             fn handle(body: String) -> $crate::server::ServerFnFuture {
                 Box::pin(async move {
                     let parsed = (|| {
+                        if $crate::server::__is_form(&body) {
+                            return Some(($(
+                                $crate::server::__form_arg::<$ty>(&body, stringify!($arg))?,
+                            )*));
+                        }
                         let mut r = $crate::transfer::JsonReader::new(&body);
                         $(let mut $arg: Option<$ty> = None;)*
                         r.object(|key, r| {

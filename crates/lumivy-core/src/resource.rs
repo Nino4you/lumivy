@@ -12,11 +12,45 @@ pub enum ResourceState<T, E = String> {
     Error(E),
 }
 
+/// Bookkeeping of one resource. Every fetch and every [`Resource::set`] gets a
+/// version.
+#[derive(Clone, Copy, Default)]
+struct Fetches {
+    current: u64,
+    /// Newest version whose result is in the state.
+    settled: u64,
+    /// How often `source` changed.
+    source: u64,
+    /// A refetch was asked for and has not started, for example inside `batch`.
+    queued: bool,
+    /// The queued refetch keeps the current value.
+    quiet: bool,
+}
+
+impl Fetches {
+    fn next(&mut self) -> u64 {
+        self.current = self.current.wrapping_add(1);
+        self.current
+    }
+}
+
+/// What an optimistic view of a resource needs to know about its fetches.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct __FetchMarks {
+    /// Newest version whose result is in the state.
+    pub settled: u64,
+    /// The version that will contain everything saved up to now.
+    pub latest: u64,
+    /// Changes when the resource loads something else.
+    pub source: u64,
+}
+
 /// Write handle passed to the fetcher closure of [`create_resource`].
 /// Automatically ignores completions from superseded fetches (race-condition safe).
 pub struct ResourceSetter<T, E = String> {
     state: Signal<ResourceState<T, E>>,
-    version: Signal<u64>,
+    version: Signal<Fetches>,
     state_key: usize,
     life_slot: u32,
     life_gen: u32,
@@ -191,7 +225,7 @@ impl<T: 'static, E: 'static> ResourceSetter<T, E> {
         if !life_alive(self.life_slot, self.life_gen) {
             return true;
         }
-        self.version.get_untracked() != self.my_version
+        self.version.with_untracked(|f| f.current) != self.my_version
     }
 
     /// Transition the resource to [`ResourceState::Ready`] if this request is still current.
@@ -203,6 +237,7 @@ impl<T: 'static, E: 'static> ResourceSetter<T, E> {
         if self.is_stale() {
             return;
         }
+        self.version.update(|f| f.settled = self.my_version);
         #[cfg(feature = "lens")]
         return crate::lens::watch::resolving(self.state_key, || {
             self.state.set_always(ResourceState::Ready(value));
@@ -220,6 +255,7 @@ impl<T: 'static, E: 'static> ResourceSetter<T, E> {
         if self.is_stale() {
             return;
         }
+        self.version.update(|f| f.settled = self.my_version);
         self.state.set_always(ResourceState::Error(err));
     }
 }
@@ -229,7 +265,7 @@ impl<T: 'static, E: 'static> ResourceSetter<T, E> {
 pub struct Resource<T, E = String> {
     state: Signal<ResourceState<T, E>>,
     refetch_tick: Signal<u64>,
-    version: Signal<u64>,
+    version: Signal<Fetches>,
     state_key: usize,
     life_slot: u32,
     life_gen: u32,
@@ -268,9 +304,35 @@ impl<T: 'static, E: 'static> Resource<T, E> {
 
     /// Trigger a manual reload using the current source value.
     pub fn refetch(&self) {
+        self.reload(false);
+    }
+
+    /// Reload like [`refetch`](Self::refetch), but keep showing the current
+    /// value until the new one arrives. Without a value it shows `Loading`.
+    pub fn revalidate(&self) {
+        self.reload(true);
+    }
+
+    fn reload(&self, quiet: bool) {
         if life_alive(self.life_slot, self.life_gen) {
+            self.version.update(|f| {
+                f.quiet = quiet && (f.quiet || !f.queued);
+                f.queued = true;
+            });
             self.refetch_tick.update(|n| *n = n.wrapping_add(1));
         }
+    }
+
+    /// `None` once the resource is gone.
+    #[doc(hidden)]
+    pub fn __fetch_marks(&self) -> Option<__FetchMarks> {
+        self.version.is_alive().then(|| {
+            self.version.with_untracked(|f| __FetchMarks {
+                settled: f.settled,
+                latest: f.current + u64::from(f.queued),
+                source: f.source,
+            })
+        })
     }
 
     /// Optimistically set a ready value and invalidate any in-flight fetches.
@@ -278,12 +340,15 @@ impl<T: 'static, E: 'static> Resource<T, E> {
         if !life_alive(self.life_slot, self.life_gen) {
             return;
         }
-        self.version.update(|v| *v = v.wrapping_add(1));
-        let expected = self.version.get_untracked();
+        let mut mine = 0;
+        self.version.update(|f| mine = f.next());
         cancel_resource(self.state_key);
-        if !life_alive(self.life_slot, self.life_gen) || self.version.get_untracked() != expected {
+        if !life_alive(self.life_slot, self.life_gen)
+            || self.version.with_untracked(|f| f.current) != mine
+        {
             return;
         }
+        self.version.update(|f| f.settled = mine);
         self.state.set_always(ResourceState::Ready(value));
     }
 
@@ -293,7 +358,9 @@ impl<T: 'static, E: 'static> Resource<T, E> {
         if !life_alive(self.life_slot, self.life_gen) {
             return;
         }
-        self.version.update(|v| *v = v.wrapping_add(1));
+        self.version.update(|f| {
+            f.next();
+        });
         dispose_comp_key(self.comp);
         cancel_resource(self.state_key);
         mark_life_dead(self.life_slot, self.life_gen);
@@ -369,13 +436,15 @@ where
     };
     let state = signal(init_state);
     let refetch_tick = signal(0u64);
-    let version = signal(0u64);
+    let version = signal(Fetches::default());
     let state_key = state.__identity();
     let (life_slot, life_gen) = alloc_life();
     let cleanup_version = version;
     if let Some(scope) = crate::scope::resolved_owner_scope() {
         scope.on_cleanup(move || {
-            cleanup_version.update(|v| *v = v.wrapping_add(1));
+            cleanup_version.update(|f| {
+                f.next();
+            });
             mark_life_dead(life_slot, life_gen);
             cancel_resource(state_key);
         });
@@ -394,19 +463,26 @@ where
             skip_initial = false;
             return;
         }
-        let mut next_ver = 0u64;
+        let (mut next_ver, mut quiet) = (0u64, false);
         untrack(|| {
-            version.update(|v| {
-                *v = v.wrapping_add(1);
-                next_ver = *v;
+            version.update(|f| {
+                next_ver = f.next();
+                // Not asked for, so `source` changed.
+                f.source += u64::from(!f.queued);
+                f.queued = false;
+                quiet = std::mem::take(&mut f.quiet);
             });
             cancel_resource(state_key);
         });
-        if !life_alive(life_slot, life_gen) || version.get_untracked() != next_ver {
+        if !life_alive(life_slot, life_gen) || version.with_untracked(|f| f.current) != next_ver {
             return;
         }
-        untrack(|| state.set_always(ResourceState::Loading));
-        if !life_alive(life_slot, life_gen) || version.get_untracked() != next_ver {
+        untrack(|| {
+            if !quiet || !state.with_untracked(|s| matches!(s, ResourceState::Ready(_))) {
+                state.set_always(ResourceState::Loading);
+            }
+        });
+        if !life_alive(life_slot, life_gen) || version.with_untracked(|f| f.current) != next_ver {
             return;
         }
         let setter = ResourceSetter {
