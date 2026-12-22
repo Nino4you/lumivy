@@ -25,6 +25,10 @@ in the first shell, and their resolved views arrive later as out-of-order
   swap helper, so the browser needs no other code.
   `StreamOptions::nonce(&nonce)` puts a CSP nonce on every inline script. Use
   a fresh random value per response.
+- `render_page_to_async_writer(&view, &mut writer, options, open).await` —
+  the same for a whole page: `open` receives the title and meta tags of the
+  shell and returns the document up to the app container. See
+  [head.md](head.md).
 
 ```rust
 use lumivy::{render_to_async_writer, suspense_future, view};

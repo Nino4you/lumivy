@@ -40,6 +40,7 @@ change, and what has to happen before 1.0 freezes the API.
 | Stable | `render_to_string`, `render_to_writer`, `render_app` |
 | Provisional | `suspense`, `suspense_resource`, `error_boundary`, `ErrorBoundaryOutput`, `try_view`. `error_boundary_reactive` is deprecated and is removed before 1.0. |
 | Provisional | `suspense_future`, `suspense_stream`, `render_to_async_writer(_with)`, `StreamOptions`, `AsyncWrite`, `STREAM_SWAP_JS`, `island`, `island_with`, `HydrateOn`, `ISLAND_TAG` |
+| Provisional | `head` (`title`, `meta`, `property`, `link`, `link_with`, `to_html`), `render_page_to_async_writer` — new after 0.4 |
 | Internal | `View` variants. Match on them only in renderers; `View` is `#[non_exhaustive]`. |
 
 ### `lumivy-web` (DOM and hydration)
@@ -64,6 +65,7 @@ change, and what has to happen before 1.0 freezes the API.
 | Status | API |
 | --- | --- |
 | Stable | Re-exports of the stable items above, `testing` |
+| Provisional | `render_page`, `RenderedPage` — new after 0.4 |
 | Provisional | `form`, `server` (`ServerFns`, `ServerFnError`, `ServerFnErrorKind`), `server_fn!`, `hot_signal` — new in 0.3 |
 | Provisional | `server::context`, `ServerContext`, `Cookie`, `ServerFns::respond` — new after 0.4 |
 | Provisional | `testing::mount`, `TestMount`, `DomOps`, `assert_updates!` — new in 0.4 |

@@ -4,8 +4,8 @@
 use lumivy::i18n::{I18n, Locale};
 use lumivy::router::{nav_link, routes_view, GuardDecision, Router, Routes};
 use lumivy::{
-    create_hydrated_transfer_resource, error_boundary, for_each, portal, provide_context, show,
-    show_or, signal, suspense_resource, use_context, view, NodeRef, Resource, ResourceSetter,
+    create_hydrated_transfer_resource, error_boundary, for_each, head, portal, provide_context,
+    show, show_or, signal, suspense_resource, use_context, view, NodeRef, Resource, ResourceSetter,
     Scope, Signal, View,
 };
 use std::cell::Cell;
@@ -148,8 +148,15 @@ fn NoteCard(item: Note, on_delete: impl Fn(u64) + 'static) -> View {
     }
 }
 
+/// Page title from the dictionary; follows the language switch.
+fn page_title(i18n: &Rc<I18n>, key: &'static str) {
+    let i18n = i18n.clone();
+    head::title(move || format!("{} | Lumivy Fullstack", i18n.t_tracked(key)));
+}
+
 fn home_page() -> View {
     let ctx = use_context::<AppCtx>().expect("AppCtx provided");
+    page_title(&ctx.i18n, "nav.home");
     let i18n_h = ctx.i18n.clone();
     let i18n_p = ctx.i18n.clone();
 
@@ -190,6 +197,8 @@ fn home_page() -> View {
 
 fn notes_page() -> View {
     let ctx = use_context::<AppCtx>().expect("AppCtx provided");
+    page_title(&ctx.i18n, "nav.notes");
+    head::meta("description", "Notizen anlegen und löschen, ohne Server.");
     let i18n = ctx.i18n.clone();
     let draft = signal(String::new());
     let input_ref = NodeRef::new();
@@ -251,6 +260,7 @@ fn notes_page() -> View {
 
 fn login_page() -> View {
     let ctx = use_context::<AppCtx>().expect("AppCtx provided");
+    page_title(&ctx.i18n, "login.title");
     let router = use_context::<Router>().expect("Router provided");
     let i18n = ctx.i18n.clone();
     view! {
@@ -275,6 +285,7 @@ fn login_page() -> View {
 
 fn admin_page() -> View {
     let ctx = use_context::<AppCtx>().expect("AppCtx provided");
+    page_title(&ctx.i18n, "nav.admin");
     let router = use_context::<Router>().expect("Router provided");
     let i18n = ctx.i18n.clone();
     view! {
@@ -316,6 +327,8 @@ pub fn app_routes() -> Routes {
             },
         )
         .fallback(|| {
+            head::title("404 | Lumivy Fullstack");
+            head::meta("robots", "noindex");
             view! { <section class="page"><div class="card"><h1>"404"</h1></div></section> }
         })
 }
@@ -336,6 +349,13 @@ pub fn lazy_chunk_for(path: &str) -> Option<String> {
 /// Build the full application view tree and return `(View, Router, AppCtx)`.
 /// Must be called inside a live `Scope::run(...)` (or `with_ssr_scope(...)`).
 pub fn build_app(initial_path: &str, auto_resolve_resource: bool) -> (View, Router, AppCtx) {
+    // Defaults for every page; pages override them.
+    head::title("Lumivy Fullstack SSR + Hydration");
+    head::meta(
+        "description",
+        "SSR, Streaming und Hydration mit Lumivy in einer App.",
+    );
+
     let logged_in = signal(false);
     let dark = signal(false);
     let count = signal(0i64);

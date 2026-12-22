@@ -25,6 +25,7 @@ fn primes(limit: usize) -> Vec<u32> {
 
 #[lazy(report)]
 pub fn report_page() -> View {
+    lumivy::head::title("Lazy-Bericht | Lumivy Fullstack");
     let values = primes(20_000);
     let count = values.len();
     let sum: u64 = values.iter().map(|&n| u64::from(n)).sum();
