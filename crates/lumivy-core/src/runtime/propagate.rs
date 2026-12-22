@@ -1,767 +1,458 @@
-use super::slots::{
-    unpack_key, CompKey, SignalHeader, FLAG_IN_EFFECT_QUEUE, FLAG_IN_PENDING_COMP,
-    FLAG_IS_COMPUTED, FLAG_RUNNING, NONE_KEY, SPILLED_KEY, STATE_BATCH_UNIT, STATE_FLUSHING,
-    STATE_PROP_MASK,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use super::slots::{ScopeKey, FLAG_IS_OWNER};
-use super::Runtime;
-#[cfg(not(target_arch = "wasm32"))]
-use std::mem::MaybeUninit;
+//! Push-pull propagation. A write only marks what depends on it: direct
+//! readers as dirty, everything behind a computed as "check". Values are
+//! computed when they are read, or when a queued effect asks whether one of
+//! its sources really changed. So nobody sees a half-updated graph, and each
+//! computation runs at most once per change.
+//!
+//! Invariant: whoever reads a stale computed is marked too, unless it was
+//! running at that moment. [`Runtime::finish_run`] catches up on those.
+//!
+//! SAFETY, for all blocks here: see `links.rs`. `call` and `data` belong to
+//! one closure, which stays allocated while its slot has `FLAG_RUNNING`.
 
-impl Runtime {
-    /// Returns `false` if `key` was stale/disposed.
-    #[inline]
-    pub(super) fn notify_one(&self, key: CompKey, sig_id: u64) -> bool {
-        let (idx, gen) = unpack_key(key);
-        let state = self.state.get();
-        let action = unsafe {
-            let comps = &mut *self.comps.get();
-            let slot = comps.get_unchecked_mut(idx);
-            if slot.gen != gen {
-                return false;
-            }
-            if (slot.flags & FLAG_IS_COMPUTED) != 0 {
-                if state >= STATE_BATCH_UNIT {
-                    if (slot.flags & FLAG_IN_PENDING_COMP) == 0 {
-                        slot.flags |= FLAG_IN_PENDING_COMP;
-                        #[cfg(target_arch = "wasm32")]
-                        self.enqueue_batch(key);
-                        #[cfg(not(target_arch = "wasm32"))]
-                        (&mut *self.pending_computeds.get()).push(key);
-                    }
-                    return true;
-                }
-                slot.flags &= !FLAG_IN_PENDING_COMP;
-                if (slot.flags & FLAG_RUNNING) != 0 {
-                    return true;
-                }
-                let Some(call) = slot.call else {
-                    return true;
-                };
-                slot.flags |= FLAG_RUNNING;
-                let old_run_scope = slot.run_scope;
-                if old_run_scope != NONE_KEY {
-                    slot.run_scope = NONE_KEY;
-                }
-                Some((old_run_scope, call, slot.data))
-            } else {
-                if (slot.flags & FLAG_RUNNING) != 0 {
-                    return true;
-                }
-                if state != 0 {
-                    if (slot.flags & FLAG_IN_EFFECT_QUEUE) == 0 {
-                        slot.flags |= FLAG_IN_EFFECT_QUEUE;
-                        (&mut *self.effect_queue.get()).push_effect(comps, idx, key);
-                    }
-                    return true;
-                }
-                let Some(call) = slot.call else {
-                    return true;
-                };
-                slot.flags |= FLAG_RUNNING;
-                let old_run_scope = slot.run_scope;
-                if old_run_scope != NONE_KEY {
-                    slot.run_scope = NONE_KEY;
-                }
-                Some((old_run_scope, call, slot.data))
-            }
-        };
-        if let Some((old_run_scope, call, data)) = action {
-            self.run_taken(key, idx, gen, old_run_scope, call, data, sig_id);
+use super::slots::{
+    pack_key, unpack_key, CompKey, CompSlot, SignalHeader, FLAG_CHECK, FLAG_DIRTY, FLAG_DISPOSED,
+    FLAG_IN_EFFECT_QUEUE, FLAG_IS_COMPUTED, FLAG_IS_OWNER, FLAG_KEEP_FIRST, FLAG_MISSED,
+    FLAG_RUNNING, FLAG_STALE, NONE_KEY, STATE_FLUSHING, STATE_HOLD_UNIT,
+};
+use super::{Cursor, Runtime, ScopeKey};
+
+/// Holds effects back; see [`Runtime::hold`].
+pub(crate) struct HoldGuard<'a>(&'a Runtime);
+
+impl Drop for HoldGuard<'_> {
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn drop(&mut self) {
+        let state = self.0.state.get() - STATE_HOLD_UNIT;
+        self.0.state.set(state);
+        if state == 0 {
+            self.0.flush_effects();
         }
-        true
+    }
+}
+
+/// Restores who was running before. Mostly that is nobody.
+pub(super) struct Context<'a> {
+    rt: &'a Runtime,
+    outer: Option<Outer>,
+}
+
+struct Outer {
+    comp: CompKey,
+    scope: ScopeKey,
+    stamp: u64,
+    cursor: Cursor,
+}
+
+impl Drop for Context<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        match &self.outer {
+            None => self.rt.current_comp.set(NONE_KEY),
+            Some(outer) => {
+                self.rt.current_comp.set(outer.comp);
+                self.rt.current_scope.set(outer.scope);
+                self.rt.run_stamp.set(outer.stamp);
+                self.rt.cursor.set(outer.cursor);
+            }
+        }
+    }
+}
+
+/// Clears the running flag on drop, also after a panic. A run that panicked
+/// keeps its old sources.
+struct Running<'a>(&'a Runtime, usize);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        // SAFETY: see the module docs.
+        let slot = unsafe { &mut *self.0.slot(self.1) };
+        let flags = slot.flags;
+        slot.flags = flags & !(FLAG_RUNNING | FLAG_MISSED | FLAG_DISPOSED);
+        if flags & FLAG_DISPOSED != 0 {
+            self.0.finish_disposed_running(self.1);
+        }
+    }
+}
+
+/// Unmarks a computation whose check panicked, so later changes reach it.
+struct Unmark<'a>(&'a Runtime, usize);
+
+impl Drop for Unmark<'_> {
+    fn drop(&mut self) {
+        // SAFETY: see the module docs.
+        unsafe { (*self.0.slot(self.1)).flags &= !(FLAG_STALE | FLAG_IN_EFFECT_QUEUE) };
+    }
+}
+
+/// First run of a computed, before its value has a place.
+pub(crate) struct FirstRun<'a> {
+    rt: &'a Runtime,
+    key: CompKey,
+    done: bool,
+    _context: Context<'a>,
+}
+
+impl<'a> FirstRun<'a> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn new(rt: &'a Runtime, key: CompKey) -> Self {
+        let context = rt.save_context();
+        // SAFETY: see the module docs; `key` was just created.
+        let slot = unsafe { &mut *rt.slot(unpack_key(key).0) };
+        slot.flags |= FLAG_RUNNING;
+        rt.start_tracking(key, slot);
+        Self {
+            rt,
+            key,
+            done: false,
+            _context: context,
+        }
     }
 
-    pub(super) fn drain_effects(&self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            while let Some(key) = unsafe { (&mut *self.effect_queue.get()).pop() } {
-                let (idx, _) = unpack_key(key);
-                unsafe {
-                    let comps = &mut *self.comps.get();
-                    comps.get_unchecked_mut(idx).flags &= !FLAG_IN_EFFECT_QUEUE;
-                }
-                self.run_comp(key);
-            }
+    pub(crate) fn finish(mut self) {
+        self.done = true;
+    }
+}
+
+impl Drop for FirstRun<'_> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn drop(&mut self) {
+        if !self.done {
+            self.rt.dispose_comp(self.key);
         }
+        self.rt.finish_run(unpack_key(self.key).0);
+    }
+}
+
+impl Runtime {
+    /// Queue effects instead of running them until the guard drops.
+    #[inline]
+    pub(crate) fn hold(&self) -> HoldGuard<'_> {
+        self.state.set(self.state.get() + STATE_HOLD_UNIT);
+        HoldGuard(self)
+    }
+
+    /// The value behind `header` changed: mark its readers, run the effects
+    /// unless something holds them back.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn notify(&self, header: &SignalHeader) {
+        let head = header.subs_head.get();
+        if head == 0 {
+            return;
+        }
+        // One effect and nothing else going on: no need to queue it.
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let prev_current = self.current_comp.get();
-            let prev_scope = self.current_scope.replace(NONE_KEY);
-            let prev_sig = self.notifying_sig.replace(0);
-            let prev_comp = self.notifying_comp.get();
-            struct DrainGuard<'a> {
-                rt: &'a Runtime,
-                prev_current: CompKey,
-                prev_scope: ScopeKey,
-                prev_sig: u64,
-                prev_comp: CompKey,
-            }
-            impl Drop for DrainGuard<'_> {
-                fn drop(&mut self) {
-                    self.rt.notifying_comp.set(self.prev_comp);
-                    self.rt.notifying_sig.set(self.prev_sig);
-                    self.rt.current_scope.set(self.prev_scope);
-                    self.rt.current_comp.set(self.prev_current);
-                }
-            }
-            let _dg = DrainGuard {
-                rt: self,
-                prev_current,
-                prev_scope,
-                prev_sig,
-                prev_comp,
+        if head == header.subs_tail.get() && self.state.get() == 0 {
+            // SAFETY: see the module docs.
+            let (idx, flags) = unsafe {
+                let idx = (*self.link(head)).comp as usize;
+                (idx, (*self.slot(idx)).flags)
             };
-
-            struct SlotGuard<'a> {
-                rt: &'a Runtime,
-                idx: usize,
-                gen: u32,
-            }
-            impl Drop for SlotGuard<'_> {
-                #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-                fn drop(&mut self) {
-                    let disposed = unsafe {
-                        let comps = &mut *self.rt.comps.get();
-                        let slot = comps.get_unchecked_mut(self.idx);
-                        slot.flags &= !FLAG_RUNNING;
-                        slot.gen != self.gen
-                    };
-                    if disposed {
-                        self.rt.finish_disposed_running(self.idx);
-                    }
-                }
-            }
-
-            while let Some(key) = unsafe { (&mut *self.effect_queue.get()).pop() } {
-                let (idx, gen) = unpack_key(key);
-                let Some((old_run_scope, call, data)) = (unsafe {
-                    let comps = &mut *self.comps.get();
-                    let slot = comps.get_unchecked_mut(idx);
-                    slot.flags &= !FLAG_IN_EFFECT_QUEUE;
-                    if slot.gen != gen || (slot.flags & FLAG_RUNNING) != 0 {
-                        None
-                    } else {
-                        slot.call.map(|call| {
-                            slot.flags |= FLAG_RUNNING;
-                            let old = slot.run_scope;
-                            if old != NONE_KEY {
-                                slot.run_scope = NONE_KEY;
-                            }
-                            (old, call, slot.data)
-                        })
-                    }
-                }) else {
-                    continue;
-                };
-                if old_run_scope != NONE_KEY {
-                    self.dispose_scope::<false>(old_run_scope);
-                }
-                if self.disposed_running(idx, gen) {
-                    continue;
-                }
-                self.current_comp.set(key);
-                self.notifying_comp.set(key);
-                let _sg = SlotGuard { rt: self, idx, gen };
-                unsafe { call(data) };
+            if flags & (FLAG_IS_COMPUTED | FLAG_RUNNING) == 0 {
+                self.flush(Some(idx));
+                return;
             }
         }
+        self.mark(header);
+        if self.state.get() == 0 {
+            self.flush_effects();
+        }
+    }
+
+    /// Mark everything that depends on `header`. Runs no user code.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn mark(&self, header: &SignalHeader) {
+        let head = header.subs_head.get();
+        if head == 0 {
+            return;
+        }
+        // Often only the reader that just asked for the value.
+        #[cfg(not(target_arch = "wasm32"))]
+        if head == header.subs_tail.get() {
+            // SAFETY: see the module docs.
+            let flags = unsafe { (*self.slot((*self.link(head)).comp as usize)).flags };
+            if flags & (FLAG_RUNNING | FLAG_DIRTY) != 0 {
+                return;
+            }
+        }
+        self.mark_from(head);
+    }
+
+    #[inline(never)]
+    fn mark_from(&self, head: u32) {
+        let mut l = head;
+        // SAFETY: see the module docs.
+        unsafe {
+            // Where to go on after the readers of a computed.
+            let stack = &mut *self.mark_stack.get();
+            let queue = &mut *self.effect_queue.get();
+            let comps = &mut *self.comps.get();
+            let links = &*self.links.get();
+            let mut stale = FLAG_DIRTY;
+            loop {
+                while l != 0 {
+                    let link = links.get_unchecked(l as usize);
+                    let idx = link.comp as usize;
+                    l = link.next_sub;
+                    let slot = comps.get_unchecked_mut(idx);
+                    let flags = slot.flags;
+                    if flags & FLAG_RUNNING != 0 {
+                        if stale == FLAG_CHECK {
+                            slot.flags = flags | FLAG_MISSED;
+                        }
+                        continue;
+                    }
+                    if flags & FLAG_IS_COMPUTED == 0 {
+                        slot.flags = flags | stale | FLAG_IN_EFFECT_QUEUE;
+                        if flags & FLAG_IN_EFFECT_QUEUE == 0 {
+                            let (seq, owner) = (slot.seq, flags & FLAG_IS_OWNER != 0);
+                            queue.push_effect(comps, idx as u32, seq, owner);
+                        }
+                        continue;
+                    }
+                    slot.flags = flags | stale;
+                    if flags & FLAG_STALE == 0 && !slot.out.is_null() {
+                        stack.push(l);
+                        stale = FLAG_CHECK;
+                        l = (*slot.out).subs_head.get();
+                    }
+                }
+                let Some(up) = stack.pop() else { return };
+                l = up;
+                if stack.is_empty() {
+                    stale = FLAG_DIRTY;
+                }
+            }
+        }
+    }
+
+    /// Bring the computed behind `header` up to date, if it has one.
+    #[inline(always)]
+    pub(crate) fn refresh(&self, header: &SignalHeader) {
+        let source = header.source.get();
+        if source != 0 {
+            self.refresh_computed(source as usize - 1);
+        }
+    }
+
+    #[inline]
+    fn refresh_computed(&self, idx: usize) {
+        // SAFETY: see the module docs.
+        let flags = unsafe { (*self.slot(idx)).flags };
+        // One that reads itself gets its previous value.
+        if flags & FLAG_STALE != 0 && flags & FLAG_RUNNING == 0 {
+            self.recompute(idx);
+        }
+    }
+
+    #[inline(never)]
+    fn recompute(&self, idx: usize) {
+        let _hold = self.hold();
+        let _context = self.save_context();
+        // SAFETY: see the module docs.
+        let flags = unsafe { (*self.slot(idx)).flags };
+        if flags & FLAG_DIRTY != 0 || self.must_run(idx) {
+            self.exec_now(idx);
+        }
+    }
+
+    /// Whether a source of the stale computation `idx` really changed.
+    /// Updates its computeds in read order and stops at the first change:
+    /// what is read after it may no longer apply.
+    fn must_run(&self, idx: usize) -> bool {
+        // SAFETY: see the module docs.
+        let (gen, flags, mut l) = unsafe {
+            let slot = &*self.slot(idx);
+            (slot.gen, slot.flags, slot.deps_head)
+        };
+        if flags & FLAG_DIRTY != 0 {
+            return true;
+        }
+        let unmark = Unmark(self, idx);
+        while l != 0 {
+            // SAFETY: see the module docs.
+            let source = unsafe {
+                let link = *self.link(l);
+                l = link.next_dep;
+                if link.sig.is_null() {
+                    continue;
+                }
+                match (*link.sig).source.get() {
+                    0 => continue,
+                    s => s as usize - 1,
+                }
+            };
+            // SAFETY: see the module docs.
+            let flags = unsafe { (*self.slot(source)).flags };
+            if flags & FLAG_STALE == 0 || flags & FLAG_RUNNING != 0 {
+                continue;
+            }
+            if flags & FLAG_DIRTY != 0 || self.must_run(source) {
+                self.exec(source);
+            }
+            // SAFETY: see the module docs.
+            let slot = unsafe { &*self.slot(idx) };
+            if slot.gen != gen || slot.flags & FLAG_DIRTY != 0 {
+                std::mem::forget(unmark);
+                return slot.gen == gen;
+            }
+        }
+        // Nothing changed: no longer stale or queued.
+        drop(unmark);
+        false
+    }
+
+    #[inline]
+    pub(super) fn save_context(&self) -> Context<'_> {
+        let (comp, scope) = (self.current_comp.get(), self.current_scope.get());
+        let outer = (comp | scope != NONE_KEY).then(|| {
+            self.current_scope.set(NONE_KEY);
+            Outer {
+                comp,
+                scope,
+                stamp: self.run_stamp.get(),
+                cursor: self.cursor.get(),
+            }
+        });
+        Context { rt: self, outer }
+    }
+
+    /// Make `key`, in the running `slot`, the subscriber of what is read next.
+    #[inline(always)]
+    fn start_tracking(&self, key: CompKey, slot: &CompSlot) {
+        self.current_comp.set(key);
+        self.run_stamp.set(0);
+        let head = slot.deps_head;
+        if slot.flags & FLAG_KEEP_FIRST == 0 {
+            self.cursor.set(Cursor::new(0, head));
+        } else {
+            // SAFETY: see the module docs.
+            let next = unsafe { (*self.link(head)).next_dep };
+            self.cursor.set(Cursor::new(head, next));
+        }
+    }
+
+    /// Run the live computation `idx`, which is not running. The caller holds
+    /// a [`Context`].
+    #[inline(never)]
+    fn exec(&self, idx: usize) {
+        self.exec_now(idx);
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn exec_now(&self, idx: usize) {
+        // SAFETY: see the module docs.
+        let slot = unsafe { &mut *self.slot(idx) };
+        let Some(call) = slot.call else { return };
+        let data = slot.data;
+        let key = pack_key(idx as u32, slot.gen);
+        slot.flags = slot.flags & !(FLAG_STALE | FLAG_IN_EFFECT_QUEUE) | FLAG_RUNNING;
+        let running = Running(self, idx);
+        if slot.run_scope == NONE_KEY {
+            self.start_tracking(key, slot);
+        } else if !self.clear_last_run(key) {
+            return;
+        }
+        // SAFETY: see the module docs.
+        unsafe { call(data) };
+        std::mem::forget(running);
+        self.finish_run(idx);
+    }
+
+    /// Dispose what the previous run created. `false` if that included `key`.
+    #[inline(never)]
+    fn clear_last_run(&self, key: CompKey) -> bool {
+        // SAFETY: see the module docs.
+        let slot = unsafe { &mut *self.slot(unpack_key(key).0) };
+        let run_scope = std::mem::replace(&mut slot.run_scope, NONE_KEY);
+        // Cleanups belong to nobody's run.
+        self.current_comp.set(NONE_KEY);
+        self.dispose_run_scope(run_scope);
+        let alive = self.is_alive(key);
+        if alive {
+            // SAFETY: see the module docs.
+            self.start_tracking(key, unsafe { &*self.slot(unpack_key(key).0) });
+        }
+        alive
+    }
+
+    /// End a run that did not panic.
+    #[inline(always)]
+    fn finish_run(&self, idx: usize) {
+        // SAFETY: see the module docs.
+        let slot = unsafe { &mut *self.slot(idx) };
+        if self.cursor.get().next() | (slot.flags & (FLAG_MISSED | FLAG_DISPOSED)) == 0 {
+            slot.flags &= !FLAG_RUNNING;
+        } else {
+            self.finish_changed_run(idx);
+        }
+    }
+
+    /// End a run that read less than before, missed something or was disposed.
+    #[inline(never)]
+    fn finish_changed_run(&self, idx: usize) {
+        let _end = Running(self, idx);
+        // SAFETY: see the module docs.
+        let flags = unsafe { (*self.slot(idx)).flags };
+        if flags & FLAG_DISPOSED != 0 {
+            return;
+        }
+        let cursor = self.cursor.get();
+        if cursor.next() != 0 {
+            self.drop_sources(idx, cursor.last(), cursor.next());
+        }
+        // It wrote to something its own computeds depend on. It does not run
+        // again for its own writes, but the computeds must not stay stale.
+        if flags & FLAG_MISSED != 0 {
+            let _hold = self.hold();
+            self.must_run(idx);
+        }
+    }
+
+    /// Run a new effect.
+    pub(crate) fn run_comp(&self, key: CompKey) {
+        let _context = self.save_context();
+        self.exec(unpack_key(key).0);
     }
 
     #[inline]
     pub(crate) fn flush_effects(&self) {
-        if unsafe { (&*self.effect_queue.get()).is_empty() } {
-            return;
-        }
-        struct FlushGuard<'a>(&'a Runtime);
-        impl Drop for FlushGuard<'_> {
-            #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-            fn drop(&mut self) {
-                self.0.state.set(self.0.state.get() & !STATE_FLUSHING);
-            }
-        }
-        self.state.set(self.state.get() | STATE_FLUSHING);
-        let _guard = FlushGuard(self);
-        self.drain_effects();
-    }
-
-    pub(crate) fn flush_batch(&self) {
-        let s0 = self.state.get();
-        let was_flushing = (s0 & STATE_FLUSHING) != 0;
-        struct RestoreFlushing<'a>(&'a Runtime, bool);
-        impl Drop for RestoreFlushing<'_> {
-            fn drop(&mut self) {
-                if !self.1 {
-                    self.0.state.set(self.0.state.get() & !STATE_FLUSHING);
-                }
-            }
-        }
-        if !was_flushing {
-            self.state.set(s0 | STATE_FLUSHING);
-        }
-        let _guard = RestoreFlushing(self, was_flushing);
-
-        while let Some(key) = unsafe { (&mut *self.pending_computeds.get()).pop() } {
-            let (idx, gen) = unpack_key(key);
-            let Some((old_run_scope, call, data)) = (unsafe {
-                let comps = &mut *self.comps.get();
-                let slot = comps.get_unchecked_mut(idx);
-                if slot.gen != gen || (slot.flags & FLAG_IN_PENDING_COMP) == 0 {
-                    None
-                } else {
-                    slot.flags &= !FLAG_IN_PENDING_COMP;
-                    if (slot.flags & FLAG_RUNNING) != 0 {
-                        None
-                    } else {
-                        slot.call.map(|call| {
-                            slot.flags |= FLAG_RUNNING;
-                            let old = slot.run_scope;
-                            if old != NONE_KEY {
-                                slot.run_scope = NONE_KEY;
-                            }
-                            (old, call, slot.data)
-                        })
-                    }
-                }
-            }) else {
-                continue;
-            };
-            self.run_taken(key, idx, gen, old_run_scope, call, data, 0);
-        }
-
-        if !was_flushing && (self.state.get() & STATE_PROP_MASK) == 0 {
-            self.drain_effects();
+        // SAFETY: see the module docs.
+        if unsafe { !(*self.effect_queue.get()).is_empty() } {
+            self.flush(None);
         }
     }
 
-    /// Returns: 0 = dead/stale, 1 = ran or already running, 2 = is Computed (use general path).
-    #[cfg(not(target_arch = "wasm32"))]
-    #[inline(always)]
-    fn run_leaf_fast(&self, key: CompKey) -> u8 {
-        let (idx, gen) = unpack_key(key);
-        let (old_run_scope, call, data) = unsafe {
-            let comps = &mut *self.comps.get();
-            let slot = comps.get_unchecked_mut(idx);
-            if slot.gen != gen {
-                return 0;
-            }
-            if (slot.flags & (FLAG_IS_COMPUTED | FLAG_RUNNING)) != 0 {
-                return if (slot.flags & FLAG_IS_COMPUTED) != 0 {
-                    2
-                } else {
-                    1
-                };
-            }
-            let Some(call) = slot.call else {
-                return 1;
-            };
-            slot.flags |= FLAG_RUNNING;
-            let old_run_scope = slot.run_scope;
-            if old_run_scope != NONE_KEY {
-                slot.run_scope = NONE_KEY;
-            }
-            (old_run_scope, call, slot.data)
-        };
-
-        if old_run_scope != NONE_KEY {
-            self.dispose_scope::<false>(old_run_scope);
-        }
-        if self.disposed_running(idx, gen) {
-            self.state.set(STATE_FLUSHING);
-            if unsafe { !(&*self.effect_queue.get()).is_empty() } {
-                self.drain_effects();
-            }
-            self.state.set(0);
-            return 1;
-        }
-
-        struct LeafFastGuard<'a> {
-            rt: &'a Runtime,
-            idx: usize,
-            gen: u32,
-            prev_current: CompKey,
-            prev_scope: ScopeKey,
-        }
-        impl Drop for LeafFastGuard<'_> {
+    /// Run `first`, then all queued effects. Only while the state is 0.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn flush(&self, first: Option<usize>) {
+        struct Flushing<'a>(&'a Runtime);
+        impl Drop for Flushing<'_> {
+            #[inline(always)]
             fn drop(&mut self) {
-                if self.prev_scope != NONE_KEY {
-                    self.rt.current_scope.set(self.prev_scope);
-                }
-                self.rt.current_comp.set(self.prev_current);
-                let disposed = unsafe {
-                    let comps = &mut *self.rt.comps.get();
-                    let slot = comps.get_unchecked_mut(self.idx);
-                    slot.flags &= !FLAG_RUNNING;
-                    slot.gen != self.gen
-                };
-                if disposed {
-                    self.rt.finish_disposed_running(self.idx);
-                }
-                self.rt.state.set(0);
+                self.0.state.set(0);
             }
         }
-
+        debug_assert_eq!(self.state.get(), 0);
         self.state.set(STATE_FLUSHING);
-        let prev_current = self.current_comp.replace(key);
-        let prev_scope = self.current_scope.get();
-        if prev_scope != NONE_KEY {
-            self.current_scope.set(NONE_KEY);
+        let _flushing = Flushing(self);
+        let _context = self.save_context();
+        if let Some(idx) = first {
+            self.exec_now(idx);
         }
-        let guard = LeafFastGuard {
-            rt: self,
-            idx,
-            gen,
-            prev_current,
-            prev_scope,
-        };
-        unsafe { call(data) };
-        if guard.prev_scope != NONE_KEY {
-            self.current_scope.set(guard.prev_scope);
-        }
-        self.current_comp.set(guard.prev_current);
-        std::mem::forget(guard);
-        let disposed = unsafe {
-            let comps = &mut *self.comps.get();
-            let slot = comps.get_unchecked_mut(idx);
-            slot.flags &= !FLAG_RUNNING;
-            slot.gen != gen
-        };
-        if disposed {
-            self.finish_disposed_running(idx);
-        }
-        if unsafe { !(&*self.effect_queue.get()).is_empty() } {
-            self.drain_effects();
-        }
-        self.state.set(0);
-        1
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    #[inline(never)]
-    pub(crate) fn notify_signal(&self, header: &SignalHeader, sub0: CompKey) {
-        if sub0 == SPILLED_KEY {
-            self.notify_spilled(header);
-            return;
-        }
-        let dead = unsafe {
-            let comps = &*self.comps.get();
-            let (idx, gen) = unpack_key(sub0);
-            comps.get_unchecked(idx).gen != gen
-        };
-        if dead {
-            header.sub0.set(NONE_KEY);
-            return;
-        }
-        let sig_id = header.sig_id.get();
-        {
-            let _prop = self.enter_prop();
-            let _ = self.notify_one(sub0, sig_id);
-        }
-        if self.state.get() == 0 {
-            self.flush_effects();
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[inline(always)]
-    pub(crate) fn notify_signal(&self, header: &SignalHeader, sub0: CompKey) {
-        if sub0 != SPILLED_KEY {
-            let sub1 = header.sub1.get();
-            if sub1 == NONE_KEY {
-                let state = self.state.get();
-                if state == 0 {
-                    match self.run_leaf_fast(sub0) {
-                        0 => {
-                            header.sub0.set(NONE_KEY);
-                            return;
-                        }
-                        1 => return,
-                        _ => {}
-                    }
-                } else {
-                    let (idx, gen) = unpack_key(sub0);
-                    unsafe {
-                        let comps = &mut *self.comps.get();
-                        let slot = comps.get_unchecked_mut(idx);
-                        if slot.gen != gen {
-                            header.sub0.set(NONE_KEY);
-                            return;
-                        }
-                        if (slot.flags & FLAG_IS_COMPUTED) == 0 {
-                            if (slot.flags & (FLAG_RUNNING | FLAG_IN_EFFECT_QUEUE)) == 0 {
-                                slot.flags |= FLAG_IN_EFFECT_QUEUE;
-                                (&mut *self.effect_queue.get()).push_effect(comps, idx, sub0);
-                            }
-                            return;
-                        }
-                        if state >= STATE_BATCH_UNIT {
-                            if (slot.flags & FLAG_IN_PENDING_COMP) == 0 {
-                                slot.flags |= FLAG_IN_PENDING_COMP;
-                                (&mut *self.pending_computeds.get()).push(sub0);
-                            }
-                            return;
-                        }
-                    }
-                }
-
-                let dead = unsafe {
-                    let comps = &*self.comps.get();
-                    let (idx, gen) = unpack_key(sub0);
-                    comps.get_unchecked(idx).gen != gen
-                };
-                if dead {
-                    header.sub0.set(NONE_KEY);
-                    return;
-                }
-                let sig_id = header.sig_id.get();
-                let _prop = self.enter_prop();
-                let _ = self.notify_one(sub0, sig_id);
-                drop(_prop);
-                if self.state.get() == 0 {
-                    self.flush_effects();
-                }
-                return;
+        // SAFETY: see the module docs.
+        while let Some(idx) = unsafe { (*self.effect_queue.get()).pop() } {
+            let idx = idx as usize;
+            // SAFETY: see the module docs.
+            let flags = unsafe { (*self.slot(idx)).flags };
+            if flags & FLAG_IN_EFFECT_QUEUE != 0 && (flags & FLAG_DIRTY != 0 || self.must_run(idx))
+            {
+                self.exec_now(idx);
             }
-
-            self.notify_two(header, sub0, sub1);
-            return;
-        }
-
-        self.notify_spilled(header);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[inline]
-    fn notify_two(&self, header: &SignalHeader, sub0: CompKey, sub1: CompKey) {
-        let alive = |k| unsafe {
-            let comps = &*self.comps.get();
-            let (idx, gen) = unpack_key(k);
-            comps.get_unchecked(idx).gen == gen
-        };
-        let alive0 = alive(sub0);
-        let alive1 = alive(sub1);
-        let sig_id = header.sig_id.get();
-        if (!alive0 || !alive1) && header.sub0.get() != SPILLED_KEY {
-            match (alive0, alive1) {
-                (true, true) => {}
-                (true, false) => header.sub1.set(NONE_KEY),
-                (false, true) => {
-                    header.sub0.set(sub1);
-                    header.sub1.set(NONE_KEY);
-                }
-                (false, false) => {
-                    header.sub0.set(NONE_KEY);
-                    header.sub1.set(NONE_KEY);
-                }
-            }
-        }
-        {
-            let _prop = self.enter_prop();
-            if alive0 {
-                let _ = self.notify_one(sub0, sig_id);
-            }
-            if alive1 {
-                let _ = self.notify_one(sub1, sig_id);
-            }
-        }
-        if self.state.get() == 0 {
-            self.flush_effects();
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    #[inline(never)]
-    fn notify_spilled(&self, header: &SignalHeader) {
-        let subs: crate::__Buf<CompKey> = unsafe {
-            match (*header.many_subs.get()).as_deref() {
-                Some(v) => v.clone(),
-                None => {
-                    header.sub0.set(NONE_KEY);
-                    return;
-                }
-            }
-        };
-        let sig_id = header.sig_id.get();
-        let any_dead = unsafe {
-            let comps = &*self.comps.get();
-            subs.as_slice().iter().any(|&k| {
-                let (idx, gen) = unpack_key(k);
-                comps.get_unchecked(idx).gen != gen
-            })
-        };
-        if any_dead {
-            self.prune_many_subs(header);
-        }
-        {
-            let _prop = self.enter_prop();
-            for &k in subs.as_slice() {
-                let _ = self.notify_one(k, sig_id);
-            }
-        }
-        if self.state.get() == 0 {
-            self.flush_effects();
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[inline(never)]
-    fn notify_spilled(&self, header: &SignalHeader) {
-        const STACK_CAP: usize = 128;
-        let mut stack_buf: [MaybeUninit<CompKey>; STACK_CAP] =
-            [const { MaybeUninit::uninit() }; STACK_CAP];
-        let mut heap_buf: Option<Vec<CompKey>> = None;
-        let mut used_scratch = false;
-
-        struct ScratchGuard<'a>(&'a Runtime, bool);
-        impl Drop for ScratchGuard<'_> {
-            fn drop(&mut self) {
-                if self.1 {
-                    self.0.scratch_in_use.set(false);
-                }
-            }
-        }
-
-        let len = unsafe {
-            let opt = &*header.many_subs.get();
-            let Some(subs) = opt.as_deref() else {
-                header.sub0.set(NONE_KEY);
-                header.sub1.set(NONE_KEY);
-                return;
-            };
-            let len = subs.len();
-            if len <= STACK_CAP {
-                std::ptr::copy_nonoverlapping(
-                    subs.as_ptr(),
-                    stack_buf.as_mut_ptr() as *mut CompKey,
-                    len,
-                );
-            } else if !self.scratch_in_use.get() {
-                self.scratch_in_use.set(true);
-                used_scratch = true;
-                let scratch = &mut *self.scratch_subs.get();
-                scratch.clear();
-                scratch.extend_from_slice(subs);
-            } else {
-                heap_buf = Some(subs.clone());
-            }
-            len
-        };
-        let _scratch_guard = ScratchGuard(self, used_scratch);
-        let slice: &[CompKey] = if used_scratch {
-            unsafe {
-                let scratch = &*self.scratch_subs.get();
-                std::slice::from_raw_parts(scratch.as_ptr(), len)
-            }
-        } else if let Some(ref v) = heap_buf {
-            v.as_slice()
-        } else {
-            unsafe { std::slice::from_raw_parts(stack_buf.as_ptr() as *const CompKey, len) }
-        };
-
-        // Direct leaf-effect loop when top-level, without Computed
-        // subscribers and without an owner behind newer effects.
-        if self.state.get() == 0 {
-            let (needs_queue, any_dead) = unsafe {
-                let comps = &*self.comps.get();
-                let mut needs_queue = false;
-                let mut has_dead = false;
-                let mut last = 0;
-                for &k in slice {
-                    let (idx, gen) = unpack_key(k);
-                    let slot = comps.get_unchecked(idx);
-                    if slot.gen != gen {
-                        has_dead = true;
-                        continue;
-                    }
-                    let seq = slot.seq;
-                    if (slot.flags & FLAG_IS_COMPUTED) != 0
-                        || (seq < last && (slot.flags & FLAG_IS_OWNER) != 0)
-                    {
-                        needs_queue = true;
-                        break;
-                    }
-                    last = last.max(seq);
-                }
-                (needs_queue, has_dead)
-            };
-
-            if !needs_queue {
-                if any_dead {
-                    self.prune_many_subs(header);
-                }
-                struct DirectFlushGuard<'a> {
-                    rt: &'a Runtime,
-                    prev_current: CompKey,
-                    prev_scope: ScopeKey,
-                    prev_sig: u64,
-                    prev_comp: CompKey,
-                }
-                impl Drop for DirectFlushGuard<'_> {
-                    fn drop(&mut self) {
-                        self.rt.notifying_comp.set(self.prev_comp);
-                        self.rt.notifying_sig.set(self.prev_sig);
-                        self.rt.current_scope.set(self.prev_scope);
-                        self.rt.current_comp.set(self.prev_current);
-                        self.rt.state.set(0);
-                    }
-                }
-                struct SlotGuard<'a> {
-                    rt: &'a Runtime,
-                    idx: usize,
-                    gen: u32,
-                }
-                impl Drop for SlotGuard<'_> {
-                    #[inline(always)]
-                    fn drop(&mut self) {
-                        let disposed = unsafe {
-                            let comps = &mut *self.rt.comps.get();
-                            let slot = comps.get_unchecked_mut(self.idx);
-                            slot.flags &= !FLAG_RUNNING;
-                            slot.gen != self.gen
-                        };
-                        if disposed {
-                            self.rt.finish_disposed_running(self.idx);
-                        }
-                    }
-                }
-                self.state.set(STATE_FLUSHING);
-                let prev_current = self.current_comp.get();
-                let prev_scope = self.current_scope.replace(NONE_KEY);
-                let prev_sig = self.notifying_sig.replace(header.sig_id.get());
-                let prev_comp = self.notifying_comp.get();
-                let _fg = DirectFlushGuard {
-                    rt: self,
-                    prev_current,
-                    prev_scope,
-                    prev_sig,
-                    prev_comp,
-                };
-
-                for &k in slice {
-                    let (idx, gen) = unpack_key(k);
-                    let Some((old_run_scope, call, data)) = (unsafe {
-                        let comps = &mut *self.comps.get();
-                        let slot = comps.get_unchecked_mut(idx);
-                        if slot.gen != gen || (slot.flags & FLAG_RUNNING) != 0 {
-                            None
-                        } else {
-                            slot.call.map(|call| {
-                                slot.flags |= FLAG_RUNNING;
-                                let old = slot.run_scope;
-                                if old != NONE_KEY {
-                                    slot.run_scope = NONE_KEY;
-                                }
-                                (old, call, slot.data)
-                            })
-                        }
-                    }) else {
-                        continue;
-                    };
-                    if old_run_scope != NONE_KEY {
-                        self.dispose_scope::<false>(old_run_scope);
-                    }
-                    if self.disposed_running(idx, gen) {
-                        continue;
-                    }
-                    self.current_comp.set(k);
-                    self.notifying_comp.set(k);
-                    let _sg = SlotGuard { rt: self, idx, gen };
-                    unsafe { call(data) };
-                }
-
-                if unsafe { !(&*self.effect_queue.get()).is_empty() } {
-                    self.notifying_comp.set(prev_comp);
-                    self.notifying_sig.set(prev_sig);
-                    self.current_comp.set(prev_current);
-                    self.drain_effects();
-                }
-                drop(_fg);
-                return;
-            }
-        }
-
-        let prop_guard = self.enter_prop();
-        let in_batch = self.state.get() >= STATE_BATCH_UNIT;
-        let mut any_dead = false;
-        let mut computeds_buf: [MaybeUninit<CompKey>; 32] = [const { MaybeUninit::uninit() }; 32];
-        let mut computeds_len = 0usize;
-        let mut computeds_heap: Option<Vec<CompKey>> = None;
-
-        unsafe {
-            let comps = &mut *self.comps.get();
-            if in_batch {
-                let pc = &mut *self.pending_computeds.get();
-                let eq = &mut *self.effect_queue.get();
-                for &k in slice {
-                    let (idx, gen) = unpack_key(k);
-                    let slot = comps.get_unchecked_mut(idx);
-                    if slot.gen != gen {
-                        any_dead = true;
-                        continue;
-                    }
-                    if (slot.flags & FLAG_IS_COMPUTED) != 0 {
-                        if (slot.flags & FLAG_IN_PENDING_COMP) == 0 {
-                            slot.flags |= FLAG_IN_PENDING_COMP;
-                            pc.push(k);
-                        }
-                    } else if (slot.flags & (FLAG_RUNNING | FLAG_IN_EFFECT_QUEUE)) == 0 {
-                        slot.flags |= FLAG_IN_EFFECT_QUEUE;
-                        eq.push_effect(comps, idx, k);
-                    }
-                }
-            } else {
-                let eq = &mut *self.effect_queue.get();
-                for &k in slice {
-                    let (idx, gen) = unpack_key(k);
-                    let slot = comps.get_unchecked_mut(idx);
-                    if slot.gen != gen {
-                        any_dead = true;
-                        continue;
-                    }
-                    if (slot.flags & FLAG_IS_COMPUTED) != 0 {
-                        slot.flags &= !FLAG_IN_PENDING_COMP;
-                        if (slot.flags & FLAG_RUNNING) == 0 {
-                            if let Some(ref mut v) = computeds_heap {
-                                v.push(k);
-                            } else if computeds_len < 32 {
-                                computeds_buf[computeds_len].write(k);
-                                computeds_len += 1;
-                            } else {
-                                let mut v = Vec::with_capacity(48);
-                                let cur_slice = std::slice::from_raw_parts(
-                                    computeds_buf.as_ptr() as *const CompKey,
-                                    32,
-                                );
-                                v.extend_from_slice(cur_slice);
-                                v.push(k);
-                                computeds_heap = Some(v);
-                            }
-                        }
-                    } else if (slot.flags & (FLAG_RUNNING | FLAG_IN_EFFECT_QUEUE)) == 0 {
-                        slot.flags |= FLAG_IN_EFFECT_QUEUE;
-                        eq.push_effect(comps, idx, k);
-                    }
-                }
-            }
-        }
-
-        if any_dead {
-            self.prune_many_subs(header);
-        }
-        let comp_slice: &[CompKey] = match computeds_heap.as_deref() {
-            Some(v) => v,
-            None => unsafe {
-                std::slice::from_raw_parts(computeds_buf.as_ptr() as *const CompKey, computeds_len)
-            },
-        };
-        for &k in comp_slice {
-            self.run_comp(k);
-        }
-
-        drop(prop_guard);
-        if self.state.get() == 0 {
-            self.flush_effects();
         }
     }
 }

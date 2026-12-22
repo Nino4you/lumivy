@@ -91,6 +91,7 @@ impl Drop for Effect {
         crate::runtime::enable_comp_disposed_hook();
         let _ = RT.try_with(|rt| {
             let (idx, gen) = unpack_key(self.key);
+            // SAFETY: no other reference into the arena lives here; the index is checked.
             let should_dispose = unsafe {
                 let comps = &*rt.comps.get();
                 comps

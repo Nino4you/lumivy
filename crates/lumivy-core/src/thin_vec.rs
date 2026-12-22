@@ -133,17 +133,20 @@ impl<T> ThinVec<T> {
 
     #[inline]
     pub fn as_slice(&self) -> &[T] {
+        // SAFETY: the first `len` elements are initialized.
         unsafe { std::slice::from_raw_parts(self.raw.ptr as *const T, self.raw.len) }
     }
 
     #[inline]
     pub fn as_mut_slice(&mut self) -> &mut [T] {
+        // SAFETY: the first `len` elements are initialized. `&mut self` is unique.
         unsafe { std::slice::from_raw_parts_mut(self.raw.ptr as *mut T, self.raw.len) }
     }
 
     #[inline]
     pub fn reserve(&mut self, additional: usize) {
         if self.raw.cap.wrapping_sub(self.raw.len) < additional {
+            // SAFETY: size and alignment are those of `T`.
             unsafe {
                 self.raw.reserve_raw(
                     additional,
@@ -157,6 +160,8 @@ impl<T> ThinVec<T> {
     #[inline]
     pub fn push(&mut self, val: T) {
         let val = std::mem::ManuallyDrop::new(val);
+        // SAFETY: copies one `T` by its bytes; `ManuallyDrop` keeps the original
+        // from being dropped too.
         unsafe {
             self.raw.push_raw(
                 &*val as *const T as *const u8,
@@ -172,6 +177,7 @@ impl<T> ThinVec<T> {
             return None;
         }
         self.raw.len -= 1;
+        // SAFETY: the element was initialized and is now behind `len`.
         Some(unsafe { ptr::read((self.raw.ptr as *const T).add(self.raw.len)) })
     }
 
@@ -180,6 +186,8 @@ impl<T> ThinVec<T> {
         let len = self.raw.len;
         self.raw.len = 0;
         if std::mem::needs_drop::<T>() && len > 0 {
+            // SAFETY: these elements were initialized; `len` is already 0, so a
+            // panicking drop cannot drop them twice.
             unsafe {
                 ptr::drop_in_place(ptr::slice_from_raw_parts_mut(self.raw.ptr as *mut T, len));
             }
@@ -192,6 +200,7 @@ impl<T> ThinVec<T> {
             let drop_len = self.raw.len - new_len;
             self.raw.len = new_len;
             if std::mem::needs_drop::<T>() {
+                // SAFETY: as in `clear`, for the elements behind `new_len`.
                 unsafe {
                     ptr::drop_in_place(ptr::slice_from_raw_parts_mut(
                         (self.raw.ptr as *mut T).add(new_len),
@@ -211,6 +220,7 @@ impl<T> ThinVec<T> {
             return;
         }
         self.reserve(other.len());
+        // SAFETY: `reserve` made room, `T: Copy`, and the buffers are distinct.
         unsafe {
             ptr::copy_nonoverlapping(
                 other.as_ptr(),
@@ -253,6 +263,7 @@ impl<T> __ThinConsume<T> {
         if self.pos == self.raw.len {
             return None;
         }
+        // SAFETY: `pos < len`.
         Some(unsafe { &*(self.raw.ptr as *const T).add(self.pos) })
     }
 
@@ -263,6 +274,7 @@ impl<T> __ThinConsume<T> {
         }
         let i = self.pos;
         self.pos += 1;
+        // SAFETY: `i < len`, and `pos` moved on, so it is read once.
         Some(unsafe { ptr::read((self.raw.ptr as *const T).add(i)) })
     }
 }
@@ -274,6 +286,8 @@ impl<T> Drop for __ThinConsume<T> {
             self.pos, self.raw.len,
             "__ThinConsume dropped with unconsumed items"
         );
+        // SAFETY: `cap` and `T` are what the buffer was allocated with; the elements
+        // are gone.
         unsafe {
             self.raw
                 .dealloc_raw(std::mem::size_of::<T>(), std::mem::align_of::<T>());
@@ -307,6 +321,8 @@ impl<T> DerefMut for ThinVec<T> {
 impl<T> Drop for ThinVec<T> {
     fn drop(&mut self) {
         self.clear();
+        // SAFETY: `cap` and `T` are what the buffer was allocated with; the elements
+        // are gone.
         unsafe {
             self.raw
                 .dealloc_raw(std::mem::size_of::<T>(), std::mem::align_of::<T>());
@@ -349,6 +365,7 @@ impl<T> Iterator for ThinIntoIter<T> {
         }
         let i = self.start;
         self.start += 1;
+        // SAFETY: `i < len`, and `start` moved on, so it is read once.
         Some(unsafe { ptr::read((self.raw.ptr as *const T).add(i)) })
     }
 }
@@ -360,6 +377,7 @@ impl<T> DoubleEndedIterator for ThinIntoIter<T> {
             return None;
         }
         self.raw.len -= 1;
+        // SAFETY: the element was initialized and is now behind `len`.
         Some(unsafe { ptr::read((self.raw.ptr as *const T).add(self.raw.len)) })
     }
 }
@@ -367,6 +385,7 @@ impl<T> DoubleEndedIterator for ThinIntoIter<T> {
 impl<T> Drop for ThinIntoIter<T> {
     fn drop(&mut self) {
         if std::mem::needs_drop::<T>() && self.start < self.raw.len {
+            // SAFETY: `start..len` was not handed out yet.
             unsafe {
                 ptr::drop_in_place(ptr::slice_from_raw_parts_mut(
                     (self.raw.ptr as *mut T).add(self.start),
@@ -374,6 +393,8 @@ impl<T> Drop for ThinIntoIter<T> {
                 ));
             }
         }
+        // SAFETY: `cap` and `T` are what the buffer was allocated with; the elements
+        // are gone.
         unsafe {
             self.raw
                 .dealloc_raw(std::mem::size_of::<T>(), std::mem::align_of::<T>());
@@ -397,18 +418,22 @@ pub fn concat_string(parts: &[&str]) -> String {
     if total > isize::MAX as usize {
         oom_trap()
     }
+    // SAFETY: alignment 1, and `total` was checked against `isize::MAX`.
     let layout = unsafe { Layout::from_size_align_unchecked(total, 1) };
+    // SAFETY: `total` is not 0 here.
     let ptr = unsafe { alloc(layout) };
     if ptr.is_null() {
         oom_trap()
     }
     let mut off = 0usize;
     for p in parts {
+        // SAFETY: the parts add up to `total`.
         unsafe {
             ptr::copy_nonoverlapping(p.as_ptr(), ptr.add(off), p.len());
         }
         off += p.len();
     }
+    // SAFETY: `total` bytes were allocated and filled with whole `str`s.
     unsafe { String::from_utf8_unchecked(Vec::from_raw_parts(ptr, total, total)) }
 }
 

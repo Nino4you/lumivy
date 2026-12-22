@@ -1,9 +1,10 @@
+mod links;
 mod propagate;
 mod slots;
-mod subscribe;
 
+use links::{Cursor, Link};
+pub(crate) use propagate::FirstRun;
 pub(crate) use slots::*;
-pub(crate) use subscribe::subscribe_slow;
 
 use crate::{__Buf, __FastCell};
 use std::alloc::Layout;
@@ -11,16 +12,13 @@ use std::any::{Any, TypeId};
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
 use std::cell::{Cell, UnsafeCell};
-use std::ptr::null_mut;
+use std::marker::PhantomPinned;
+use std::ptr::{null, null_mut};
 use std::rc::Rc;
 
 #[cfg(target_arch = "wasm32")]
 crate::__local_storage! {
     static CONTEXT_DROP_HOOK: Cell<Option<fn(&Runtime, u32)>> = const { Cell::new(None) };
-}
-#[cfg(target_arch = "wasm32")]
-crate::__local_storage! {
-    static BATCH_ENQUEUE_HOOK: Cell<Option<fn(&Runtime, CompKey)>> = const { Cell::new(None) };
 }
 #[cfg(target_arch = "wasm32")]
 crate::__local_storage! {
@@ -35,12 +33,6 @@ crate::__local_storage! {
 #[inline]
 pub(crate) fn enable_context_hook() {
     CONTEXT_DROP_HOOK.with(|c| c.set(Some(Runtime::drop_contexts_impl)));
-}
-
-#[cfg(target_arch = "wasm32")]
-#[inline]
-pub(crate) fn enable_batch_hook() {
-    BATCH_ENQUEUE_HOOK.with(|c| c.set(Some(Runtime::enqueue_batch_impl)));
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -103,9 +95,16 @@ pub(crate) struct Runtime {
     pub(crate) comps: UnsafeCell<__Buf<CompSlot>>,
     // --- Hot cache line 2 ---
     pub(crate) effect_queue: UnsafeCell<CursorQueue>,
-    pub(crate) notifying_comp: Cell<CompKey>,
-    pub(crate) notifying_sig: Cell<u64>,
-    pub(crate) pending_computeds: UnsafeCell<CursorQueue>,
+    pub(crate) links: UnsafeCell<__Buf<Link>>,
+    /// See [`links::Cursor`].
+    pub(crate) cursor: Cell<Cursor>,
+    // Between two values that are saved together: one wide load right after
+    // two narrow stores stalls.
+    pub(crate) next_stamp: Cell<u64>,
+    /// Number of the current run; 0 until it needs one.
+    pub(crate) run_stamp: Cell<u64>,
+    pub(crate) free_link: Cell<u32>,
+    pub(crate) mark_stack: UnsafeCell<__Buf<u32>>,
     // --- Cold metadata ---
     pub(crate) ssr_scope: Cell<ScopeKey>,
     pub(crate) next_sig_id: Cell<u64>,
@@ -116,10 +115,6 @@ pub(crate) struct Runtime {
     pub(crate) scopes: __FastCell<__Buf<ScopeSlot>>,
     pub(crate) free_scopes: __FastCell<__Buf<u32>>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) scratch_subs: UnsafeCell<Vec<CompKey>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) scratch_in_use: Cell<bool>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) signal_drops: RefCell<Vec<Option<SignalDrop>>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) free_signal_drops: RefCell<Vec<usize>>,
@@ -129,6 +124,8 @@ pub(crate) struct Runtime {
     pub(crate) turn_depth: Cell<u32>,
     pub(crate) contexts: __FastCell<__Buf<ContextEntry>>,
     pub(crate) free_context: Cell<u32>,
+    /// Signals point back here, also while `drop` holds `&mut self`.
+    _shared: PhantomPinned,
 }
 
 impl Runtime {
@@ -140,9 +137,12 @@ impl Runtime {
             current_scope: Cell::new(NONE_KEY),
             comps: UnsafeCell::new(__Buf::new()),
             effect_queue: UnsafeCell::new(CursorQueue::new()),
-            notifying_comp: Cell::new(NONE_KEY),
-            notifying_sig: Cell::new(0),
-            pending_computeds: UnsafeCell::new(CursorQueue::new()),
+            links: UnsafeCell::new(__Buf::new()),
+            cursor: Cell::new(Cursor::new(0, 0)),
+            run_stamp: Cell::new(0),
+            next_stamp: Cell::new(0),
+            free_link: Cell::new(0),
+            mark_stack: UnsafeCell::new(__Buf::new()),
             ssr_scope: Cell::new(NONE_KEY),
             next_sig_id: Cell::new(1),
             next_comp_seq: Cell::new(0),
@@ -152,10 +152,6 @@ impl Runtime {
             scopes: __FastCell::new(__Buf::new()),
             free_scopes: __FastCell::new(__Buf::new()),
             #[cfg(not(target_arch = "wasm32"))]
-            scratch_subs: UnsafeCell::new(Vec::new()),
-            #[cfg(not(target_arch = "wasm32"))]
-            scratch_in_use: Cell::new(false),
-            #[cfg(not(target_arch = "wasm32"))]
             signal_drops: RefCell::new(Vec::new()),
             #[cfg(not(target_arch = "wasm32"))]
             free_signal_drops: RefCell::new(Vec::new()),
@@ -164,13 +160,15 @@ impl Runtime {
             turn_depth: Cell::new(0),
             contexts: __FastCell::new(__Buf::new()),
             free_context: Cell::new(0),
+            _shared: PhantomPinned,
         }
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub(crate) fn enter_prop(&self) -> PropGuard<'_> {
-        self.state.set(self.state.get() + STATE_PROP_UNIT);
-        PropGuard(self)
+    /// Pointer to slot `idx`, valid until the next computation is created.
+    #[inline(always)]
+    pub(crate) fn slot(&self, idx: usize) -> *mut CompSlot {
+        // SAFETY: see `links.rs`.
+        unsafe { (*self.comps.get()).as_mut_ptr().add(idx) }
     }
 
     pub(crate) fn alloc_scope(&self) -> ScopeKey {
@@ -180,6 +178,7 @@ impl Runtime {
 
     pub(crate) fn alloc_scope_locked(&self, scopes: &mut __Buf<ScopeSlot>) -> ScopeKey {
         if let Some(idx) = self.free_scopes.borrow_mut().pop() {
+            // SAFETY: free indexes come from this arena, which never shrinks.
             let slot = unsafe { scopes.get_unchecked_mut(idx as usize) };
             let mut next_gen = slot.gen.wrapping_add(1);
             if next_gen == 0 {
@@ -376,6 +375,7 @@ impl Runtime {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn release_signal(&self, entry: SignalDrop) {
         let (ptr, drop_fn) = entry;
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         let header = unsafe { &*ptr };
         let pins = header.pins.get();
         if pins & SIGNAL_PIN_MASK != 0 {
@@ -394,13 +394,12 @@ impl Runtime {
         ptr: *mut SignalHeader,
         drop_fn: unsafe fn(*mut SignalHeader),
     ) {
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         let header = unsafe { &*ptr };
         header.sig_id.set(0);
-        header.sub0.set(NONE_KEY);
-        #[cfg(not(target_arch = "wasm32"))]
-        header.sub1.set(NONE_KEY);
-        drop(unsafe { (*header.many_subs.get()).take() });
+        self.detach_signal(header);
         // User code: runs without any runtime borrow.
+        // SAFETY: `sig_id` is 0 now, so nobody else reads or drops the value.
         unsafe { drop_fn(ptr) };
         let mut pools = self.signal_pools.borrow_mut();
         // `get_mut` keeps the bounds-check panic text out of wasm bundles.
@@ -440,11 +439,14 @@ impl Runtime {
             Some(ptr) => {
                 // Only `Cell`s change: a caller further up the stack may
                 // still hold a `&SignalHeader` to this box.
+                // SAFETY: signal boxes are never deallocated while the runtime lives.
                 let header = unsafe { &*ptr };
                 header.borrow.set(borrow);
                 header.pins.set(0);
                 ptr
             }
+            // SAFETY: `layout` is that of a `SignalBox`, which starts with the header
+            // and is not zero-sized.
             None => unsafe {
                 let ptr = std::alloc::alloc(layout) as *mut SignalHeader;
                 if ptr.is_null() {
@@ -453,10 +455,10 @@ impl Runtime {
                 ptr.write(SignalHeader {
                     rt: self,
                     sig_id: Cell::new(0),
-                    sub0: Cell::new(NONE_KEY),
-                    #[cfg(not(target_arch = "wasm32"))]
-                    sub1: Cell::new(NONE_KEY),
-                    many_subs: UnsafeCell::new(None),
+                    stamp: Cell::new(0),
+                    subs_head: Cell::new(0),
+                    subs_tail: Cell::new(0),
+                    source: Cell::new(0),
                     borrow: Cell::new(borrow),
                     pins: Cell::new(0),
                     pool,
@@ -491,6 +493,7 @@ impl Runtime {
         let mut out = __Buf::new();
         let mut all = self.contexts.borrow_mut();
         while head != 0 {
+            // SAFETY: chain entries point into this arena, which never shrinks.
             let e = unsafe { all.get_unchecked_mut(head as usize - 1) };
             if let Some(v) = e.val.take() {
                 out.push(v);
@@ -505,19 +508,6 @@ impl Runtime {
     #[cfg(target_arch = "wasm32")]
     fn drop_contexts_impl(&self, head: u32) {
         drop(self.take_contexts_impl(head));
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    #[inline]
-    pub(super) fn enqueue_batch(&self, key: CompKey) {
-        if let Some(f) = BATCH_ENQUEUE_HOOK.with(Cell::get) {
-            f(self, key);
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn enqueue_batch_impl(&self, key: CompKey) {
-        unsafe { (&mut *self.pending_computeds.get()).push(key) };
     }
 
     /// Store `val` in a free context entry linked before `next`. Returns its handle.
@@ -578,6 +568,7 @@ impl Runtime {
         };
         if comp != NONE_KEY {
             let (idx, gen) = unpack_key(comp);
+            // SAFETY: no other reference into the arena lives here; the index is checked.
             let existing = unsafe {
                 let comps = &*self.comps.get();
                 #[cfg(not(target_arch = "wasm32"))]
@@ -609,6 +600,7 @@ impl Runtime {
                         sc_slot.is_run_scope = true;
                     }
                 }
+                // SAFETY: no other reference into the arena lives here; the index is checked.
                 let attached = unsafe {
                     let comps = &mut *self.comps.get();
                     if let Some(slot) = comps.get_mut(idx) {
@@ -648,6 +640,7 @@ impl Runtime {
             return NONE_KEY;
         }
         let (idx, _) = unpack_key(comp);
+        // SAFETY: `comp` is alive, so its index is in both arenas.
         unsafe {
             let slot = (&*self.comps.get()).get_unchecked(idx);
             if slot.run_scope != NONE_KEY {
@@ -706,10 +699,12 @@ impl Runtime {
         let mut scopes = self.scopes.borrow_mut();
         if sc_key == NONE_KEY || !scopes.get(idx).is_some_and(|s| s.gen == gen) {
             drop(scopes);
+            // SAFETY: `data` is the closure `drop_fn` was made for, and nobody else has it.
             unsafe { drop_fn(data) };
             return NONE_KEY;
         }
-        let key = self.alloc_comp_erased(call, data, drop_fn, false, true, sc_key);
+        let key = self.alloc_comp_erased(Some(call), data, Some(drop_fn), false, true, sc_key);
+        // SAFETY: checked above; creating a computation adds no scopes.
         unsafe { scopes.get_unchecked_mut(idx) }.push_comp(key);
         drop(scopes);
         self.run_comp(key);
@@ -725,7 +720,7 @@ impl Runtime {
         if let Some(sc_key) = self.resolve_owner_scope() {
             return self.create_effect_in_scope_erased(sc_key, call, data, drop_fn);
         }
-        let key = self.alloc_comp_erased(call, data, drop_fn, false, false, NONE_KEY);
+        let key = self.alloc_comp_erased(Some(call), data, Some(drop_fn), false, false, NONE_KEY);
         self.run_comp(key);
         key
     }
@@ -759,17 +754,26 @@ impl Runtime {
             let mut scopes = self.scopes.borrow_mut();
             if scope_key == NONE_KEY || !scopes.get(idx).is_some_and(|s| s.gen == gen) {
                 drop(scopes);
+                // SAFETY: `data` is the closure `drop_fn` was made for, and nobody else has it.
                 unsafe { drop_fn(data) };
                 return NONE_KEY;
             }
-            let key = self.alloc_comp_erased(call, data, drop_fn, false, true, scope_key);
+            let key =
+                self.alloc_comp_erased(Some(call), data, Some(drop_fn), false, true, scope_key);
+            // SAFETY: checked above; creating a computation adds no scopes.
             unsafe { scopes.get_unchecked_mut(idx) }.push_comp(key);
             key
         };
-        if header.sub0.get() == NONE_KEY {
-            header.sub0.set(key);
-        } else {
-            subscribe_slow(header, self, key);
+        // Readers of a stale computed would never be marked.
+        self.refresh(header);
+        let (idx, gen) = unpack_key(key);
+        // SAFETY: see `links.rs`.
+        unsafe {
+            let slot = self.slot(idx);
+            if (*slot).gen == gen {
+                (*slot).flags |= FLAG_KEEP_FIRST;
+                self.subscribe(header, idx, 0, 0);
+            }
         }
         key
     }
@@ -785,6 +789,7 @@ impl Runtime {
         let next_id = sig_id.wrapping_add(1);
         self.next_sig_id
             .set(next_id + u64::from(next_id as u32 == 0));
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         unsafe { (*ptr).sig_id.set(sig_id) };
         let gen = sig_id as u32;
         let owner_sc = match owner {
@@ -853,52 +858,72 @@ impl Runtime {
         drop(cb);
     }
 
-    #[cfg(target_arch = "wasm32")]
-    #[inline(never)]
-    pub(crate) fn subscribe_header(&self, header: &SignalHeader) {
-        let cur = self.current_comp.get();
-        if cur != NONE_KEY
-            && header.sub0.get() != cur
-            && !(self.notifying_comp.get() == cur
-                && self.notifying_sig.get() == header.sig_id.get())
-        {
-            subscribe_slow(header, self, cur);
-        }
+    /// Slot for a computed without a body, and the owner of its signal. No
+    /// slot if `owner`, or else the current owner, is disposed.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn alloc_computed(&self, owner: Option<ScopeKey>) -> (Option<CompKey>, ScopeKey) {
+        let alloc =
+            |owned, scope| self.alloc_comp_erased(None, null_mut(), None, true, owned, scope);
+        let Some(sc_key) = owner.or_else(|| self.resolve_owner_scope()) else {
+            return (Some(alloc(false, NONE_KEY)), NONE_KEY);
+        };
+        let (idx, gen) = unpack_key(sc_key);
+        let mut scopes = self.scopes.borrow_mut();
+        let Some(slot) = scopes.get_mut(idx).filter(|s| s.gen == gen) else {
+            return (None, NONE_KEY);
+        };
+        let key = alloc(true, sc_key);
+        slot.push_comp(key);
+        drop(scopes);
+        (Some(key), self.resolve_signal_owner(sc_key))
     }
 
-    #[cfg(target_arch = "wasm32")]
-    #[inline(never)]
-    pub(crate) fn notify_header(&self, header: &SignalHeader) {
-        let sub0 = header.sub0.get();
-        if sub0 != NONE_KEY {
-            self.notify_signal(header, sub0);
-        }
-    }
-
-    #[inline]
-    pub(crate) fn alloc_comp<F: FnMut() + 'static>(
+    /// Give a computed its body and the signal it writes. Does nothing if it
+    /// was disposed during its first run.
+    pub(crate) fn set_computed_body<F: FnMut() + 'static>(
         &self,
+        key: CompKey,
+        out: *const SignalHeader,
         body: F,
-        is_computed: bool,
-        scope_owned: bool,
-        owner_scope: ScopeKey,
-    ) -> CompKey {
-        let data = Box::into_raw(Box::new(body)) as *mut ();
-        self.alloc_comp_erased(
-            call_closure::<F>,
-            data,
-            drop_closure::<F>,
-            is_computed,
-            scope_owned,
-            owner_scope,
-        )
+    ) {
+        if self.is_alive(key) {
+            let data = Box::into_raw(Box::new(body)) as *mut ();
+            self.set_body_erased(key, out, call_closure::<F>, data, drop_closure::<F>);
+        }
+    }
+
+    fn set_body_erased(
+        &self,
+        key: CompKey,
+        out: *const SignalHeader,
+        call: unsafe fn(*mut ()),
+        data: *mut (),
+        drop_fn: unsafe fn(*mut ()),
+    ) {
+        let (idx, _) = unpack_key(key);
+        // SAFETY: see `links.rs`; `out` is the box of a live signal.
+        unsafe {
+            let slot = self.slot(idx);
+            (*slot).call = Some(call);
+            (*slot).data = data;
+            (*slot).out = out;
+            #[cfg(target_arch = "wasm32")]
+            {
+                (*slot).drop_fn = Some(drop_fn);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                (&mut *self.comp_meta.get()).get_unchecked_mut(idx).drop_fn = Some(drop_fn);
+            }
+            (*out).source.set(idx as u32 + 1);
+        }
     }
 
     fn alloc_comp_erased(
         &self,
-        call: unsafe fn(*mut ()),
+        call: Option<unsafe fn(*mut ())>,
         data: *mut (),
-        drop_fn: unsafe fn(*mut ()),
+        drop_fn: Option<unsafe fn(*mut ())>,
         is_computed: bool,
         scope_owned: bool,
         owner_scope: ScopeKey,
@@ -911,6 +936,8 @@ impl Runtime {
             NONE_KEY => self.owner_comp.get(),
             comp => comp,
         };
+        // SAFETY: free indexes come from these arenas, which never shrink and have
+        // the same length. No other reference into them lives here.
         unsafe {
             let comps = &mut *self.comps.get();
             if running != NONE_KEY {
@@ -929,20 +956,21 @@ impl Runtime {
                 slot.gen = next_gen;
                 slot.flags = flags;
                 slot.run_scope = NONE_KEY;
-                slot.call = Some(call);
+                slot.call = call;
                 slot.data = data;
+                slot.out = null();
+                slot.deps_head = 0;
                 slot.seq = seq;
                 #[cfg(target_arch = "wasm32")]
                 {
                     slot.owner_scope = owner_scope;
-                    slot.drop_fn = Some(drop_fn);
+                    slot.drop_fn = drop_fn;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let m = meta.get_unchecked_mut(idx as usize);
                     m.owner_scope = owner_scope;
-                    m.drop_fn = Some(drop_fn);
-                    m.known_sigs = [0; 4];
+                    m.drop_fn = drop_fn;
                 }
                 pack_key(idx, next_gen)
             } else {
@@ -956,22 +984,23 @@ impl Runtime {
                 let idx = idx_usize as u32;
                 let gen = 1;
                 comps.push(CompSlot {
-                    call: Some(call),
+                    call,
                     data,
                     run_scope: NONE_KEY,
+                    out: null(),
+                    deps_head: 0,
                     gen,
                     flags,
                     seq,
                     #[cfg(target_arch = "wasm32")]
                     owner_scope,
                     #[cfg(target_arch = "wasm32")]
-                    drop_fn: Some(drop_fn),
+                    drop_fn,
                 });
                 #[cfg(not(target_arch = "wasm32"))]
                 meta.push(CompMeta {
                     owner_scope,
-                    drop_fn: Some(drop_fn),
-                    known_sigs: [0; 4],
+                    drop_fn,
                 });
                 pack_key(idx, gen)
             }
@@ -981,6 +1010,7 @@ impl Runtime {
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     pub(crate) fn is_alive(&self, key: CompKey) -> bool {
         let (idx, gen) = unpack_key(key);
+        // SAFETY: no other reference into the arena lives here; the index is checked.
         unsafe {
             let comps = &*self.comps.get();
             comps.get(idx).is_some_and(|s| s.gen == gen)
@@ -1005,6 +1035,9 @@ impl Runtime {
     #[cold]
     #[inline(never)]
     fn finish_disposed_running_impl(&self, idx: usize) {
+        // It may have read more after it was disposed.
+        self.drop_all_sources(idx);
+        // SAFETY: see `links.rs`.
         let dead = unsafe {
             let comps = &mut *self.comps.get();
             let slot = comps.get_unchecked_mut(idx);
@@ -1020,112 +1053,12 @@ impl Runtime {
                 .take();
             drop_fn.map(|f| (f, data))
         };
+        // SAFETY: no other reference to the list lives here.
         unsafe { (&mut *self.free_comps.get()).push(idx as u32) };
         if let Some((drop_fn, data)) = dead {
+            // SAFETY: `data` is the closure `drop_fn` was made for, dropped only here.
             unsafe { drop_fn(data) };
         }
-    }
-
-    #[inline]
-    pub(super) fn disposed_running(&self, idx: usize, gen: u32) -> bool {
-        let disposed = unsafe {
-            let comps = &mut *self.comps.get();
-            let slot = comps.get_unchecked_mut(idx);
-            let dead = (slot.flags & FLAG_RUNNING) != 0 && slot.gen != gen;
-            if dead {
-                slot.flags &= !FLAG_RUNNING;
-            }
-            dead
-        };
-        if disposed {
-            self.finish_disposed_running(idx);
-        }
-        disposed
-    }
-
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn run_taken(
-        &self,
-        key: CompKey,
-        idx: usize,
-        gen: u32,
-        old_run_scope: ScopeKey,
-        call: unsafe fn(*mut ()),
-        data: *mut (),
-        sig_id: u64,
-    ) {
-        self.dispose_run_scope(old_run_scope);
-        if self.disposed_running(idx, gen) {
-            return;
-        }
-        let prev_current = self.current_comp.replace(key);
-        let prev_scope = self.current_scope.replace(NONE_KEY);
-        let prev_sig = self.notifying_sig.replace(sig_id);
-        let prev_comp = self.notifying_comp.replace(key);
-        struct RunGuard<'a> {
-            rt: &'a Runtime,
-            idx: usize,
-            gen: u32,
-            prev_current: CompKey,
-            prev_scope: ScopeKey,
-            prev_sig: u64,
-            prev_comp: CompKey,
-        }
-        impl Drop for RunGuard<'_> {
-            #[inline(always)]
-            fn drop(&mut self) {
-                self.rt.notifying_comp.set(self.prev_comp);
-                self.rt.notifying_sig.set(self.prev_sig);
-                self.rt.current_scope.set(self.prev_scope);
-                self.rt.current_comp.set(self.prev_current);
-                let disposed = unsafe {
-                    let comps = &mut *self.rt.comps.get();
-                    let slot = comps.get_unchecked_mut(self.idx);
-                    slot.flags &= !FLAG_RUNNING;
-                    slot.gen != self.gen
-                };
-                if disposed {
-                    self.rt.finish_disposed_running(self.idx);
-                }
-            }
-        }
-        let _guard = RunGuard {
-            rt: self,
-            idx,
-            gen,
-            prev_current,
-            prev_scope,
-            prev_sig,
-            prev_comp,
-        };
-        unsafe { call(data) };
-    }
-
-    pub(crate) fn run_comp(&self, key: CompKey) {
-        if key == NONE_KEY {
-            return;
-        }
-        let (idx, gen) = unpack_key(key);
-        let Some((old_run_scope, call, data)) = (unsafe {
-            let comps = &mut *self.comps.get();
-            let slot = comps.get_unchecked_mut(idx);
-            if slot.gen != gen || (slot.flags & FLAG_RUNNING) != 0 {
-                None
-            } else {
-                slot.call.map(|call| {
-                    slot.flags |= FLAG_RUNNING;
-                    let old_run_scope = slot.run_scope;
-                    if old_run_scope != NONE_KEY {
-                        slot.run_scope = NONE_KEY;
-                    }
-                    (old_run_scope, call, slot.data)
-                })
-            }
-        }) else {
-            return;
-        };
-        self.run_taken(key, idx, gen, old_run_scope, call, data, 0);
     }
 
     pub(crate) fn dispose_comp(&self, key: CompKey) {
@@ -1133,6 +1066,21 @@ impl Runtime {
             return;
         }
         let (idx, gen) = unpack_key(key);
+        if !self.is_alive(key) {
+            return;
+        }
+        // A running one keeps them until it ends; its cursor points there.
+        // SAFETY: see `links.rs`.
+        unsafe {
+            let slot = self.slot(idx);
+            if (*slot).flags & FLAG_RUNNING == 0 {
+                self.drop_all_sources(idx);
+            } else {
+                (*slot).flags |= FLAG_DISPOSED;
+            }
+        }
+        // SAFETY: no other reference into the arena lives here; the index is checked.
+        // `out` is a signal box, never deallocated while the runtime lives.
         let Some((old_run_scope, dead)) = (unsafe {
             let comps = &mut *self.comps.get();
             comps.get_mut(idx).and_then(|slot| {
@@ -1140,7 +1088,12 @@ impl Runtime {
                     None
                 } else {
                     slot.gen = slot.gen.wrapping_add(1);
-                    slot.flags &= !(FLAG_IN_EFFECT_QUEUE | FLAG_IN_PENDING_COMP);
+                    slot.flags &= !(FLAG_IN_EFFECT_QUEUE | FLAG_STALE);
+                    let out = std::mem::replace(&mut slot.out, null());
+                    // The signal keeps its last value.
+                    if !out.is_null() {
+                        (*out).source.set(0);
+                    }
                     let old_run_scope = slot.run_scope;
                     if old_run_scope != NONE_KEY {
                         slot.run_scope = NONE_KEY;
@@ -1169,6 +1122,7 @@ impl Runtime {
         };
         self.dispose_run_scope(old_run_scope);
         if let Some((drop_fn, data)) = dead {
+            // SAFETY: `data` is the closure `drop_fn` was made for, dropped only here.
             unsafe { drop_fn(data) };
         }
     }
@@ -1187,12 +1141,25 @@ impl Drop for Runtime {
                 self.release_signal(entry);
             }
         }
+        // Dropping closures runs user code, which may still write signals. Cut
+        // every link first, so that no write looks for a computation.
+        for idx in 0..self.comps.get_mut().len() {
+            self.drop_all_sources(idx);
+            // SAFETY: see `links.rs`.
+            unsafe {
+                let out = std::mem::replace(&mut (*self.slot(idx)).out, null());
+                if !out.is_null() {
+                    (*out).source.set(0);
+                }
+            }
+        }
         let comps = std::mem::take(self.comps.get_mut());
         #[cfg(not(target_arch = "wasm32"))]
         {
             let meta = std::mem::take(self.comp_meta.get_mut());
             for (slot, mut m) in comps.into_iter().zip(meta) {
                 if let Some(drop_fn) = m.drop_fn.take() {
+                    // SAFETY: `data` is the closure `drop_fn` was made for, dropped only here.
                     unsafe { drop_fn(slot.data) };
                 }
             }
@@ -1215,6 +1182,7 @@ impl Drop for Runtime {
         self.drain_retired();
         for mut pool in std::mem::take(&mut *self.signal_pools.borrow_mut()) {
             for ptr in pool.free.drain(..) {
+                // SAFETY: freed boxes were allocated with the layout of their pool.
                 unsafe { std::alloc::dealloc(ptr as *mut u8, pool.layout) };
             }
         }

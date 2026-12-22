@@ -213,7 +213,8 @@ fn with_ssr_scope_reclaims_signals_and_effects() {
     }
 
     let drops = Rc::new(Cell::new(0usize));
-    for i in 0..500 {
+    let n = if cfg!(miri) { 50 } else { 500 };
+    for i in 0..n {
         let d = drops.clone();
         let out = with_ssr_scope(move || {
             let sig = signal(DropCounter(d));
@@ -225,7 +226,7 @@ fn with_ssr_scope_reclaims_signals_and_effects() {
         });
         assert_eq!(out, i * 2);
     }
-    assert_eq!(drops.get(), 500);
+    assert_eq!(drops.get(), n);
 }
 
 #[test]

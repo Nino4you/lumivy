@@ -176,7 +176,7 @@ def starter(page, binary, root):
             assert "templates updated" in text and text.count("built in") == builds, text
             # Code: a real build.
             source.write_text(markup.replace("*n += 1", "*n += 5"), encoding="utf-8")
-            page.wait_for_function("document.querySelector('main p').textContent === 'Count: 0'"
+            page.wait_for_function("document.querySelector('main p')?.textContent === 'Count: 0'"
                                    " && !window.$lumivyTpl", timeout=60000)
             page.get_by_role("button", name="Increment").click()
             expect(page.locator("main p")).to_have_text("Count: 5")

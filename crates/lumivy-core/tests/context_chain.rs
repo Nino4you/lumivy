@@ -61,7 +61,8 @@ fn many_row_scopes_each_find_their_own_context() {
     let drops = Rc::new(Cell::new(0));
     let root = Scope::new();
     root.provide_context("list");
-    let rows: Vec<Scope> = (0..1000u32)
+    let n = if cfg!(miri) { 60 } else { 1000u32 };
+    let rows: Vec<Scope> = (0..n)
         .map(|i| {
             let row = root.child();
             row.provide_context(Tracked(i, drops.clone()));
@@ -74,7 +75,7 @@ fn many_row_scopes_each_find_their_own_context() {
     }
     let after_lookups = drops.get();
     root.dispose();
-    assert_eq!(drops.get() - after_lookups, 1000);
+    assert_eq!(drops.get() - after_lookups, n);
 }
 
 #[test]

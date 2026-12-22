@@ -1,12 +1,11 @@
 //! Diamond: `a` feeds computeds `b` and `c`; an effect reads `b + c`.
 //!
-//! Fixed semantics (propagation scheduling in `lumivy-core`):
-//! - Computeds recompute immediately during a top-level set, so one
-//!   computed's downstream computeds cascade before settling.
-//! - Leaf effects are queued (deduped) and flushed only once, after
-//!   propagation settles, so they never observe new `b` + stale `c`.
-//! - `batch` follows the same rule at flush: queued computeds first,
-//!   queued effects after. Repeated sets in one batch still coalesce.
+//! Fixed semantics (propagation in `lumivy-core`):
+//! - A set only marks computeds as stale; each recomputes once, when it is
+//!   read or when an effect behind it asks for changes.
+//! - Effects are queued (deduped) and flushed once, so they never observe
+//!   new `b` + stale `c`.
+//! - Repeated sets in one `batch` coalesce.
 
 use lumivy_core::{batch, signal, Computed, Effect, Signal};
 use std::cell::{Cell, RefCell};
@@ -51,29 +50,27 @@ fn run(update: impl FnOnce(&Signal<i32>)) -> (Vec<i32>, usize, usize) {
 fn diamond_without_batch_is_glitch_free() {
     let (seen, b_runs, c_runs) = run(|a| a.set(2));
 
-    // Both computeds settle before the queued effect flushes once:
+    // The effect runs once and pulls both computeds up to date:
     // 102 = initial (2 + 100), 204 = consistent new sum (4 + 200).
     // No intermediate 104 (new b + stale c) is ever observed.
     assert_eq!(seen, vec![102, 204]);
     assert_eq!(seen.len(), 2, "initial run + one consistent run");
     assert_eq!(seen.last(), Some(&204), "final value is consistent");
-    // Each computed ran twice at creation (initial value + subscribing
-    // run in Computed::new) and once for the `a` change.
-    assert_eq!(b_runs, 3);
-    assert_eq!(c_runs, 3);
+    // Each computed ran once at creation and once for the `a` change.
+    assert_eq!(b_runs, 2);
+    assert_eq!(c_runs, 2);
 }
 
 #[test]
 fn diamond_with_batch_is_glitch_free() {
     let (seen, b_runs, c_runs) = run(|a| batch(|| a.set(2)));
 
-    // Batch flush settles computeds first, then flushes the deduped
-    // effect once, so a single batched set is glitch-free too.
+    // The deduped effect flushes once after the batch.
     assert_eq!(seen, vec![102, 204]);
     assert_eq!(seen.len(), 2, "initial run + one consistent run");
     assert_eq!(seen.last(), Some(&204), "final value is consistent");
-    assert_eq!(b_runs, 3);
-    assert_eq!(c_runs, 3);
+    assert_eq!(b_runs, 2);
+    assert_eq!(c_runs, 2);
 }
 
 #[test]
@@ -85,12 +82,11 @@ fn diamond_batched_multiple_sets_coalesce_to_one_recompute() {
         })
     });
 
-    // Batch dedupes the queued computeds: each recomputes once for
-    // a=3 (not once per set), and the effect flushes once after both
-    // settle, observing only the consistent 306 (no 106 glitch).
+    // Each computed recomputes once for a=3 (not once per set), and the
+    // effect flushes once, observing only the consistent 306.
     assert_eq!(seen, vec![102, 306]);
     assert_eq!(seen.len(), 2, "initial run + one consistent run");
     assert_eq!(seen.last(), Some(&306), "final value is consistent");
-    assert_eq!(b_runs, 3);
-    assert_eq!(c_runs, 3);
+    assert_eq!(b_runs, 2);
+    assert_eq!(c_runs, 2);
 }

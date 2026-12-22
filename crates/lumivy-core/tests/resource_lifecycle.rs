@@ -398,7 +398,7 @@ fn source_disposing_scope_all_skips_fetch() {
 }
 
 #[test]
-fn loading_observer_disposing_scope_all_skips_second_fetch() {
+fn loading_observer_disposing_scope_all_stops_the_resource() {
     use lumivy_core::{computed, Scope};
     let scope = Scope::new();
     let source = signal(0i64);
@@ -422,11 +422,17 @@ fn loading_observer_disposing_scope_all_skips_second_fetch() {
             state
         })
     });
-    let _ = observer.get();
+    // A computed runs only for a reader.
+    let _reader = Effect::new(move || {
+        let _ = observer.get();
+    });
     armed.set(true);
     source.set(2);
     assert!(scope.is_disposed());
-    assert_eq!(fetches.get(), 1);
+    // Observers run after the resource effect, so this fetch had started.
+    assert_eq!(fetches.get(), 2);
+    source.set(3);
+    assert_eq!(fetches.get(), 2);
 }
 
 #[test]
@@ -450,7 +456,7 @@ fn computed_evaluator_disposing_scope_skips_backing_write() {
     let flag = Rc::clone(&armed);
     let compares = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&compares);
-    let _observer = scope.run(|| {
+    let observer = scope.run(|| {
         computed(move || {
             let _ = trigger.get();
             if flag.get() {
@@ -459,6 +465,8 @@ fn computed_evaluator_disposing_scope_skips_backing_write() {
             Probe(Rc::clone(&counter))
         })
     });
+    // A computed runs only for a reader.
+    let _reader = Effect::new(move || observer.with(|_| ()));
     compares.set(0);
     armed.set(true);
     trigger.set(1);

@@ -1,4 +1,4 @@
-use crate::runtime::{unpack_key, CompKey, Runtime, ScopeKey, NONE_KEY, RT, STATE_BATCH_UNIT};
+use crate::runtime::{unpack_key, CompKey, Runtime, ScopeKey, NONE_KEY, RT};
 use std::any::{Any, TypeId};
 use std::rc::Rc;
 
@@ -177,6 +177,7 @@ pub fn current_scope() -> Option<Scope> {
         let comp = rt.current_comp.get();
         if comp != NONE_KEY {
             let (idx, gen) = unpack_key(comp);
+            // SAFETY: no other reference into the arena lives here; the index is checked.
             let owner = unsafe {
                 let comps = &*rt.comps.get();
                 #[cfg(not(target_arch = "wasm32"))]
@@ -288,69 +289,54 @@ pub fn __turn<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Run `f` with effect re-runs held back until it returns; computeds still
-/// update. For renderers: a region that changes while its nodes are not
+/// Run `f` with effect re-runs held back until it returns. For renderers: a region that changes while its nodes are not
 /// attached yet would lose the new ones.
 #[doc(hidden)]
 pub fn __hold_effects<R>(f: impl FnOnce() -> R) -> R {
     RT.with(|rt| {
-        let hold = rt.enter_prop();
-        let out = f();
-        drop(hold);
-        if rt.state.get() == 0 {
-            rt.flush_effects();
-        }
-        out
+        let _hold = rt.hold();
+        f()
     })
 }
 
-/// Run `f`, deferring all notifications until it returns.
+/// Run `f`, holding back all effects until it returns.
 /// Coalesces bursts (e.g. a store update touching many signals) into
-/// one effect run per effect. At flush, computeds settle before effects.
+/// one run per effect. Computeds read inside `f` are up to date.
 /// Returns the result of `f`.
 pub fn batch<R>(f: impl FnOnce() -> R) -> R {
-    #[cfg(target_arch = "wasm32")]
-    crate::runtime::enable_batch_hook();
-    struct BatchGuard;
-    impl Drop for BatchGuard {
-        fn drop(&mut self) {
-            RT.with(|rt| {
-                let s = rt.state.get();
-                let next = s.saturating_sub(STATE_BATCH_UNIT);
-                rt.state.set(next);
-                if next < STATE_BATCH_UNIT {
-                    rt.flush_batch();
-                }
-            });
-        }
+    __hold_effects(f)
+}
+
+/// Nobody subscribes until this drops; see [`untrack`].
+struct Untracked(CompKey, CompKey);
+
+impl Untracked {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn new() -> Self {
+        RT.with(|rt| {
+            let prev = rt.current_comp.replace(NONE_KEY);
+            let prev_owner = rt.owner_comp.get();
+            if prev != NONE_KEY {
+                rt.owner_comp.set(prev);
+            }
+            Self(prev, prev_owner)
+        })
     }
-    RT.with(|rt| {
-        rt.state.set(rt.state.get() + STATE_BATCH_UNIT);
-    });
-    let _guard = BatchGuard;
-    f()
+}
+
+impl Drop for Untracked {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn drop(&mut self) {
+        let _ = RT.try_with(|rt| {
+            rt.current_comp.set(self.0);
+            rt.owner_comp.set(self.1);
+        });
+    }
 }
 
 /// Run `f` without subscribing any enclosing [`Effect`](crate::Effect) or
 /// [`Computed`](crate::Computed) to signals read inside `f`.
 pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
-    struct RestoreCurrent(CompKey, CompKey);
-    impl Drop for RestoreCurrent {
-        fn drop(&mut self) {
-            let _ = RT.try_with(|rt| {
-                rt.current_comp.set(self.0);
-                rt.owner_comp.set(self.1);
-            });
-        }
-    }
-    let (prev, prev_owner) = RT.with(|rt| {
-        let prev = rt.current_comp.replace(NONE_KEY);
-        let prev_owner = rt.owner_comp.get();
-        if prev != NONE_KEY {
-            rt.owner_comp.set(prev);
-        }
-        (prev, prev_owner)
-    });
-    let _guard = RestoreCurrent(prev, prev_owner);
+    let _guard = Untracked::new();
     f()
 }

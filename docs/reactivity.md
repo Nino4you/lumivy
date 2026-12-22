@@ -4,17 +4,19 @@
 
 ## Signals & Derived Values
 
-- **`signal(initial) -> Signal<T>`**: `Copy` handle backed by a thread-local `SignalBox<T>` (inline single subscriber slot, stack-copied multi-subscriber propagation up to 128 effects).
+- **`signal(initial) -> Signal<T>`**: `Copy` handle backed by a thread-local `SignalBox<T>` (its subscribers form a linked list, so subscribing and leaving take constant time).
   - `get()` / `get_untracked()` (`T: Clone`)
   - `with(|v| ...)` / `with_untracked(|v| ...)` (zero-clone borrowed reads)
   - `set(v)` (`T: PartialEq` — skips notification if `*val == v`, `NaN` always notifies)
   - `set_always(v)` (unconditional notify; works without `PartialEq`)
   - `update(|v| ...)` (in-place mutation + notify)
-- **`computed(f) -> Computed<T>`** (`Computed::new` / `Computed::new_in(scope, f)`): `Copy` derived value that settles before downstream effects run, so effects never see a half-updated diamond. A computed that reads other computeds may run once with a mix of old and new inputs before it settles; keep it free of side effects and of assumptions like "both are set". Inside `batch` it keeps its old value until the batch ends. Exposes `get()`, `get_untracked()`, `with()`, `with_untracked()`, `as_signal()`.
+- **`computed(f) -> Computed<T>`** (`Computed::new` / `Computed::new_in(scope, f)`): `Copy` derived value. A change only marks it as stale; it recomputes when it is read, or when an effect behind it needs to know whether the value changed. So it runs at most once per change, never sees a mix of old and new inputs, and is up to date inside `batch` too. Readers run again only if the value differs. Without readers it does not run: put side effects into an `effect`. After its owner is disposed it keeps the last computed value. Exposes `get()`, `get_untracked()`, `with()`, `with_untracked()`, `as_signal()`.
 - **`effect(f) -> Effect`** (`Effect::new` / `Effect::new_in(scope, f)`):
   - When created inside an active `Scope`, ownership transfers to the `Scope` (calling `.dispose()` or dropping the `Scope` stops the effect; discarding a scoped `Effect` return value does **not** kill it).
   - When created outside any `Scope`, dropping the `Effect` handle stops it immediately.
-- **`batch(f)`**: coalesces bursts of signal writes so computeds settle first and each affected effect runs once at the outermost batch exit.
+- **`batch(f)`**: coalesces bursts of signal writes: each affected effect runs once at the outermost batch exit, if one of its sources really changed.
+- Effects and computeds subscribe to what their **latest** run read. A signal behind a branch that was not taken no longer triggers them.
+- An effect does not run again for its own writes.
 - **`untrack(f)`**: reads signals inside `f` without creating subscriptions.
 
 ## Hierarchical Ownership (`Scope`)

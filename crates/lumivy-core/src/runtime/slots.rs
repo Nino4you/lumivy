@@ -9,26 +9,30 @@ pub(crate) type CompKey = u64;
 pub(crate) type ScopeKey = u64;
 
 pub(crate) const NONE_KEY: u64 = 0;
-pub(crate) const SPILLED_KEY: u64 = u64::MAX;
 
-pub(crate) const FLAG_RUNNING: u8 = 1 << 0;
-pub(crate) const FLAG_IS_COMPUTED: u8 = 1 << 1;
-pub(crate) const FLAG_IN_EFFECT_QUEUE: u8 = 1 << 2;
-pub(crate) const FLAG_IN_PENDING_COMP: u8 = 1 << 3;
-pub(crate) const FLAG_SCOPE_OWNED: u8 = 1 << 5;
+pub(crate) const FLAG_RUNNING: u32 = 1 << 0;
+pub(crate) const FLAG_IS_COMPUTED: u32 = 1 << 1;
+pub(crate) const FLAG_IN_EFFECT_QUEUE: u32 = 1 << 2;
+/// A source changed.
+pub(crate) const FLAG_DIRTY: u32 = 1 << 3;
 /// Created other computations while running, so it may dispose them.
-pub(crate) const FLAG_IS_OWNER: u8 = 1 << 4;
+pub(crate) const FLAG_IS_OWNER: u32 = 1 << 4;
+pub(crate) const FLAG_SCOPE_OWNED: u32 = 1 << 5;
+/// A computed among the sources may change.
+pub(crate) const FLAG_CHECK: u32 = 1 << 6;
+/// The first source stays, whether the run reads it or not.
+pub(crate) const FLAG_KEEP_FIRST: u32 = 1 << 7;
+/// A computed among the sources went stale during the run.
+pub(crate) const FLAG_MISSED: u32 = 1 << 8;
+/// Disposed during its run; the slot is freed when the run ends.
+pub(crate) const FLAG_DISPOSED: u32 = 1 << 9;
+pub(crate) const FLAG_STALE: u32 = FLAG_DIRTY | FLAG_CHECK;
 
-/// Packed runtime state bit layout (single `Cell<u32>`):
-/// - bit 0: `flushing`
-/// - bits 1..15: `prop_depth` (step `STATE_PROP_UNIT`)
-/// - bits 16..31: `batch_depth` (step `STATE_BATCH_UNIT`)
-///
-/// `state == 0` iff `!flushing && prop_depth == 0 && batch_depth == 0`.
+/// Bit 0 of `Runtime::state`: effects are being flushed. The rest counts
+/// what holds effects back (`batch` and running computeds). A write runs
+/// effects right away only if the state is 0.
 pub(crate) const STATE_FLUSHING: u32 = 1;
-pub(crate) const STATE_PROP_UNIT: u32 = 1 << 1;
-pub(crate) const STATE_PROP_MASK: u32 = 0xFFFE;
-pub(crate) const STATE_BATCH_UNIT: u32 = 1 << 16;
+pub(crate) const STATE_HOLD_UNIT: u32 = 1 << 1;
 
 pub(crate) const BORROW_PLAIN_BIT: u32 = 1 << 31;
 pub(crate) const BORROW_MUT_BIT: u32 = 1 << 30;
@@ -51,16 +55,21 @@ pub(crate) fn trap_wasm() -> ! {
     core::arch::wasm32::unreachable()
 }
 
-/// Hot computation slot, 40 bytes on 64-bit.
+/// Hot computation slot. While it is alive and not running, `call` is there.
 /// Direct `(call, data)` avoids vtable pointer chase on every notification.
-/// Cold metadata (`owner_scope`, `drop_fn`, `known_sigs`) lives in parallel `CompMeta`.
+/// Cold metadata (`owner_scope`, `drop_fn`) lives in parallel `CompMeta`.
 pub(crate) struct CompSlot {
     pub(crate) call: Option<unsafe fn(*mut ())>,
     pub(crate) data: *mut (),
     pub(crate) run_scope: ScopeKey,
-    pub(crate) gen: u32,
-    pub(crate) flags: u8,
+    /// Where a computed keeps its value; null for effects.
+    pub(crate) out: *const SignalHeader,
     pub(crate) seq: CompSeq,
+    pub(crate) gen: u32,
+    /// First source, see `links.rs`.
+    pub(crate) deps_head: u32,
+    /// As wide as `gen`: a narrower store followed by a wider load stalls.
+    pub(crate) flags: u32,
     #[cfg(target_arch = "wasm32")]
     pub(crate) owner_scope: ScopeKey,
     #[cfg(target_arch = "wasm32")]
@@ -68,35 +77,12 @@ pub(crate) struct CompSlot {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<CompSlot>() == 40);
+const _: () = assert!(std::mem::size_of::<CompSlot>() == 56);
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct CompMeta {
     pub(crate) owner_scope: ScopeKey,
     pub(crate) drop_fn: Option<unsafe fn(*mut ())>,
-    pub(crate) known_sigs: [u64; 4],
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl CompMeta {
-    #[inline(always)]
-    pub(crate) fn has_known_sig(&self, sig_id: u64) -> bool {
-        let k = &self.known_sigs;
-        k[0] == sig_id || k[1] == sig_id || k[2] == sig_id || k[3] == sig_id
-    }
-
-    #[inline(always)]
-    pub(crate) fn record_known_sig(&mut self, sig_id: u64) {
-        if self.has_known_sig(sig_id) {
-            return;
-        }
-        for slot in &mut self.known_sigs {
-            if *slot == 0 {
-                *slot = sig_id;
-                return;
-            }
-        }
-    }
 }
 
 pub(crate) struct ScopeSlot {
@@ -150,9 +136,11 @@ pub(crate) type CompSeq = u64;
 pub(crate) type CompSeq = u32;
 
 pub(crate) struct CursorQueue {
-    items: __Buf<CompKey>,
+    /// Slot indexes. An entry counts only while its slot has
+    /// `FLAG_IN_EFFECT_QUEUE`, so stale ones do no harm.
+    items: __Buf<u32>,
     head: usize,
-    /// Newest computation in the queue; only kept by [`push_effect`](Self::push_effect).
+    /// Newest computation in the queue.
     last: CompSeq,
 }
 
@@ -170,21 +158,21 @@ impl CursorQueue {
         self.head >= self.items.len()
     }
 
+    /// Queue an effect. One that created computations goes in front of
+    /// everything newer, so it can dispose them before they run.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub(crate) fn push(&mut self, key: CompKey) {
-        self.items.push(key);
-    }
-
-    /// Queue the effect in `comps[idx]`. One that created computations goes in
-    /// front of everything newer, so it can dispose them before they run.
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub(crate) fn push_effect(&mut self, comps: &__Buf<CompSlot>, idx: usize, key: CompKey) {
-        self.items.push(key);
-        let slot = unsafe { comps.get_unchecked(idx) };
-        if slot.seq >= self.last {
-            self.last = slot.seq;
-        } else if slot.flags & FLAG_IS_OWNER != 0 {
-            self.move_forward(comps, slot.seq);
+    pub(crate) fn push_effect(
+        &mut self,
+        comps: &__Buf<CompSlot>,
+        idx: u32,
+        seq: CompSeq,
+        is_owner: bool,
+    ) {
+        self.items.push(idx);
+        if seq >= self.last {
+            self.last = seq;
+        } else if is_owner {
+            self.move_forward(comps, seq);
         }
     }
 
@@ -192,50 +180,52 @@ impl CursorQueue {
     #[cold]
     #[inline(never)]
     fn move_forward(&mut self, comps: &__Buf<CompSlot>, seq: CompSeq) {
-        // Safety: indexes stay below `len`, and computation slots are never
-        // removed. Stale keys may misplace themselves but are skipped anyway.
+        // SAFETY: indexes stay below `len`, and computation slots are never
+        // removed. Stale entries may misplace themselves but do nothing.
         unsafe {
             let last = self.items.len() - 1;
             let items = self.items.as_mut_ptr();
-            let key = *items.add(last);
+            let idx = *items.add(last);
             let mut at = self.head;
-            while at < last && comps.get_unchecked(unpack_key(*items.add(at)).0).seq < seq {
+            while at < last && comps.get_unchecked(*items.add(at) as usize).seq < seq {
                 at += 1;
             }
             std::ptr::copy(items.add(at), items.add(at + 1), last - at);
-            *items.add(at) = key;
+            *items.add(at) = idx;
         }
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub(crate) fn pop(&mut self) -> Option<CompKey> {
+    pub(crate) fn pop(&mut self) -> Option<u32> {
         if self.head >= self.items.len() {
             return None;
         }
-        let key = unsafe { *self.items.get_unchecked(self.head) };
+        // SAFETY: checked above.
+        let idx = unsafe { *self.items.get_unchecked(self.head) };
         self.head += 1;
         if self.head == self.items.len() {
             self.items.clear();
             self.head = 0;
             self.last = 0;
         }
-        Some(key)
+        Some(idx)
     }
 }
 
-/// Header for every signal allocation. Sized to 56 bytes on 64-bit so scalar
+/// Header for every signal allocation. Small enough that a scalar
 /// `SignalBox<T>` (e.g. `u32`, `u64`, `bool`, `f64`) fits in one 64-byte cache line.
 #[repr(C)]
 pub(crate) struct SignalHeader {
     pub(crate) rt: *const Runtime,
     /// Unique per signal; 0 once freed. The low half is the handle generation.
     pub(crate) sig_id: Cell<u64>,
-    pub(crate) sub0: Cell<CompKey>,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) sub1: Cell<CompKey>,
-    // Boxed so the inline header stays <= 56 B (1 cache line for scalar signals).
-    #[allow(clippy::box_collection)]
-    pub(crate) many_subs: UnsafeCell<Option<Box<__Buf<CompKey>>>>,
+    /// Latest run that read this signal.
+    pub(crate) stamp: Cell<u64>,
+    /// Subscribers, see `links.rs`.
+    pub(crate) subs_head: Cell<u32>,
+    pub(crate) subs_tail: Cell<u32>,
+    /// Slot index + 1 of the computed that writes this signal, or 0.
+    pub(crate) source: Cell<u32>,
     pub(crate) borrow: Cell<u32>,
     /// Low bits: active capture pins. Top bit: owner scope was disposed
     /// while pinned; the last unpin drops the allocation.
@@ -269,13 +259,4 @@ pub(crate) unsafe fn drop_signal_value<T>(ptr: *mut SignalHeader) {
 pub(crate) struct SignalPool {
     pub(crate) layout: Layout,
     pub(crate) free: __Buf<*mut SignalHeader>,
-}
-
-pub(crate) struct PropGuard<'a>(pub(crate) &'a Runtime);
-
-impl Drop for PropGuard<'_> {
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    fn drop(&mut self) {
-        self.0.state.set(self.0.state.get() - STATE_PROP_UNIT);
-    }
 }
