@@ -26,7 +26,7 @@ use std::rc::Rc;
 /// A value that can be sent between server and browser as JSON.
 ///
 /// Implement it with the [`transfer!`](crate::transfer!) macro for structs
-/// with named fields and enums with unit variants, or by hand with
+/// with named fields and enums, or by hand with
 /// [`write_json_str`] and [`JsonReader`].
 pub trait Transfer: Sized {
     /// Append the JSON form of `self` to `out`.
@@ -563,11 +563,12 @@ tuple_transfer!(A, B, C, D, E, F);
 tuple_transfer!(A, B, C, D, E, F, G);
 tuple_transfer!(A, B, C, D, E, F, G, H);
 
-/// Implement [`Transfer`] for a struct with named fields or an enum with
-/// unit variants.
+/// Implement [`Transfer`] for a struct with named fields or an enum.
 ///
 /// Structs become JSON objects; unknown keys are skipped and missing
-/// `Option` fields read as `None`. Unit enums become their variant name.
+/// `Option` fields read as `None`. Enum variants without data become their
+/// name. Variants with one value or named fields become an object with the
+/// name as its only key.
 ///
 /// ```rust
 /// use lumivy_core::{transfer, Transfer};
@@ -578,9 +579,73 @@ tuple_transfer!(A, B, C, D, E, F, G, H);
 ///
 /// assert_eq!(Status::Live.to_transfer(), "\"Live\"");
 /// assert_eq!(Status::from_transfer("\"Draft\""), Some(Status::Draft));
+///
+/// #[derive(Debug, PartialEq)]
+/// enum Shape { Empty, Circle(f64), Rect { w: f64, h: f64 } }
+/// transfer!(enum Shape { Empty, Circle(radius), Rect { w, h } });
+///
+/// assert_eq!(Shape::Empty.to_transfer(), r#""Empty""#);
+/// assert_eq!(Shape::Circle(1.5).to_transfer(), r#"{"Circle":1.5}"#);
+/// assert_eq!(
+///     Shape::from_transfer(r#"{"Rect":{"w":2,"h":3}}"#),
+///     Some(Shape::Rect { w: 2.0, h: 3.0 })
+/// );
 /// ```
 #[macro_export]
 macro_rules! transfer {
+    (@write $out:ident $var:ident) => {
+        $crate::transfer::write_json_str($out, stringify!($var))
+    };
+    (@write $out:ident $var:ident ($value:ident)) => {{
+        $out.push_str(concat!("{\"", stringify!($var), "\":"));
+        $crate::Transfer::write_json($value, $out);
+        $out.push('}');
+    }};
+    (@write $out:ident $var:ident { $($field:ident),* }) => {{
+        $out.push_str(concat!("{\"", stringify!($var), "\":"));
+        $crate::transfer!(@write_fields $out $($field = $field),*);
+        $out.push('}');
+    }};
+    (@write_fields $out:ident $($field:ident = $value:expr),*) => {
+        $out.push('{');
+        let mut first = true;
+        $(
+            if !first {
+                $out.push(',');
+            }
+            first = false;
+            $crate::transfer::write_json_str($out, stringify!($field));
+            $out.push(':');
+            $crate::Transfer::write_json($value, $out);
+        )*
+        let _ = first;
+        $out.push('}');
+    };
+    (@read_fields $r:ident ($($ctor:tt)+) { $($field:ident),* }) => {{
+        $(let mut $field = None;)*
+        $r.object(|key, r| {
+            match key {
+                $(stringify!($field) => $field = Some($crate::Transfer::read_json(r)?),)*
+                _ => r.skip_value()?,
+            }
+            Some(())
+        })?;
+        Some($($ctor)+ {
+            $($field: match $field {
+                Some(v) => v,
+                None => $crate::Transfer::missing()?,
+            },)*
+        })
+    }};
+    (@unit $ty:ident $var:ident) => { Some($ty::$var) };
+    (@unit $ty:ident $var:ident $data:tt) => { None };
+    (@read $r:ident $ty:ident $var:ident) => { None::<$ty> };
+    (@read $r:ident $ty:ident $var:ident ($value:ident)) => {
+        $crate::Transfer::read_json($r).map($ty::$var)
+    };
+    (@read $r:ident $ty:ident $var:ident { $($field:ident),* }) => {
+        $crate::transfer!(@read_fields $r ($ty::$var) { $($field),* })
+    };
     (enum $ty:ident { $($var:ident),* $(,)? }) => {
         impl $crate::Transfer for $ty {
             fn write_json(&self, out: &mut String) {
@@ -594,38 +659,49 @@ macro_rules! transfer {
             }
         }
     };
-    ($ty:ident { $($field:ident),* $(,)? }) => {
+    (enum $ty:ident {
+        $($var:ident $(($value:ident))? $({ $($field:ident),* $(,)? })?),* $(,)?
+    }) => {
         impl $crate::Transfer for $ty {
-            #[allow(unused_assignments)]
             fn write_json(&self, out: &mut String) {
-                out.push('{');
-                let mut first = true;
-                $(
-                    if !first {
-                        out.push(',');
-                    }
-                    first = false;
-                    $crate::transfer::write_json_str(out, stringify!($field));
-                    out.push(':');
-                    $crate::Transfer::write_json(&self.$field, out);
-                )*
-                out.push('}');
+                #[allow(unused_assignments)]
+                match self {
+                    $($ty::$var $(($value))? $({ $($field),* })? => {
+                        $crate::transfer!(@write out $var $(($value))? $({ $($field),* })?);
+                    })*
+                }
             }
             fn read_json(r: &mut $crate::transfer::JsonReader<'_>) -> Option<Self> {
-                $(let mut $field = None;)*
+                if let Some(name) = r.string() {
+                    return match name.as_str() {
+                        $(stringify!($var) => {
+                            $crate::transfer!(@unit $ty $var $(($value))? $({ $($field),* })?)
+                        })*
+                        _ => None,
+                    };
+                }
+                let mut value = None;
                 r.object(|key, r| {
                     match key {
-                        $(stringify!($field) => $field = Some($crate::Transfer::read_json(r)?),)*
+                        $(stringify!($var) => value = Some(
+                            $crate::transfer!(@read r $ty $var $(($value))? $({ $($field),* })?)?
+                        ),)*
                         _ => r.skip_value()?,
                     }
                     Some(())
                 })?;
-                Some(Self {
-                    $($field: match $field {
-                        Some(v) => v,
-                        None => $crate::Transfer::missing()?,
-                    },)*
-                })
+                value
+            }
+        }
+    };
+    ($ty:ident { $($field:ident),* $(,)? }) => {
+        impl $crate::Transfer for $ty {
+            #[allow(unused_assignments)]
+            fn write_json(&self, out: &mut String) {
+                $crate::transfer!(@write_fields out $($field = &self.$field),*);
+            }
+            fn read_json(r: &mut $crate::transfer::JsonReader<'_>) -> Option<Self> {
+                $crate::transfer!(@read_fields r (Self) { $($field),* })
             }
         }
     };

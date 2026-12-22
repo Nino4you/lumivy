@@ -61,6 +61,12 @@ effect(move || { b.get(); work(); });
 hydration. Content that has to be in the first HTML, for search engines or
 without JavaScript, belongs outside a portal.
 
+### `ServerFnError`
+
+`ServerFnError { message }` no longer compiles as a literal or a full
+pattern. Use `ServerFnError::new(message)`, and `e.message` or
+`ServerFnError { message, .. }` to read it.
+
 ### Router
 
 - Guards also run for the start path, when `router_view` or `routes_view` is

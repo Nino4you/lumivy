@@ -36,17 +36,50 @@ use std::pin::Pin;
 /// URL prefix of every server function route.
 pub const SERVER_FN_PREFIX: &str = "/_lumivy/fn/";
 
+/// Where a [`ServerFnError`] comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ServerFnErrorKind {
+    /// The body of the server function returned it.
+    #[default]
+    Server,
+    /// The request did not reach the server or the reply got lost.
+    Network,
+    /// The server or a proxy answered with this HTTP status and without a
+    /// server function reply.
+    Status(u16),
+    /// The server could not read the arguments.
+    InvalidArguments,
+    /// The reply arrived but could not be read.
+    InvalidReply,
+}
+
 /// Error returned by a server function, or by the call that reached it.
+///
+/// Server functions may return their own error type `E` instead. It has to
+/// implement [`Transfer`] and `From<ServerFnError>`, which covers failed calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerFnError {
     pub message: String,
+    kind: ServerFnErrorKind,
 }
 
 impl ServerFnError {
     pub fn new(message: impl Into<String>) -> Self {
+        Self::with_kind(ServerFnErrorKind::Server, message)
+    }
+
+    pub fn with_kind(kind: ServerFnErrorKind, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            kind,
         }
+    }
+
+    /// Where the error comes from. Only the message travels to the browser:
+    /// an error sent by the server arrives as [`ServerFnErrorKind::Server`].
+    pub fn kind(&self) -> ServerFnErrorKind {
+        self.kind
     }
 }
 
@@ -60,7 +93,7 @@ impl std::error::Error for ServerFnError {}
 
 impl From<String> for ServerFnError {
     fn from(message: String) -> Self {
-        Self { message }
+        Self::new(message)
     }
 }
 
@@ -136,37 +169,57 @@ pub fn __write_arg<T: Transfer>(out: &mut String, name: &str, value: &T) {
 }
 
 #[doc(hidden)]
-pub fn __bad_args<T: Transfer>() -> String {
-    Result::<T, ServerFnError>::Err(ServerFnError::new("invalid arguments")).to_transfer()
+pub fn __bad_args<T: Transfer, E: Transfer + From<ServerFnError>>() -> String {
+    let error = ServerFnError::with_kind(ServerFnErrorKind::InvalidArguments, "invalid arguments");
+    Result::<T, E>::Err(error.into()).to_transfer()
 }
 
 /// Call a server function from the browser.
 #[doc(hidden)]
-pub async fn __call<T: Transfer>(path: &str, mut body: String) -> Result<T, ServerFnError> {
+pub async fn __call<T, E>(path: &str, body: String) -> Result<T, E>
+where
+    T: Transfer,
+    E: Transfer + From<ServerFnError>,
+{
+    let res = send(path, body).await?;
+    match Result::<T, E>::from_transfer(&res.body) {
+        Some(r) => r,
+        None => Err(unreadable(path, res.status).into()),
+    }
+}
+
+async fn send(path: &str, mut body: String) -> Result<lumivy_web::FetchResponse, ServerFnError> {
     if body.is_empty() {
         body.push('{');
     }
     body.push('}');
-    let res = lumivy_web::fetch_text("POST", path, Some(body), "application/json")
+    lumivy_web::fetch_text("POST", path, Some(body), "application/json")
         .await
-        .map_err(|e| ServerFnError::new(format!("network error: {e}")))?;
-    match Result::<T, ServerFnError>::from_transfer(&res.body) {
-        Some(r) => r,
-        None if res.status != 200 => Err(ServerFnError::new(format!(
-            "server function {path} failed with HTTP {}",
-            res.status
-        ))),
-        None => Err(ServerFnError::new(format!(
-            "server function {path} sent an unreadable reply"
-        ))),
+        .map_err(|e| {
+            ServerFnError::with_kind(ServerFnErrorKind::Network, format!("network error: {e}"))
+        })
+}
+
+fn unreadable(path: &str, status: u16) -> ServerFnError {
+    if status == 200 {
+        ServerFnError::with_kind(
+            ServerFnErrorKind::InvalidReply,
+            format!("server function {path} sent an unreadable reply"),
+        )
+    } else {
+        ServerFnError::with_kind(
+            ServerFnErrorKind::Status(status),
+            format!("server function {path} failed with HTTP {status}"),
+        )
     }
 }
 
 /// Define a server function.
 ///
-/// The function must be `async` and return `Result<T, ServerFnError>`, and
-/// every argument and `T` must implement [`Transfer`]. The body only
-/// compiles on native targets; in the browser the same signature sends a
+/// The function must be `async` and return `Result<T, E>`. Every argument,
+/// `T` and `E` must implement [`Transfer`], and `E` also
+/// `From<ServerFnError>`. [`ServerFnError`](server::ServerFnError) itself is
+/// the simplest `E`. The body only compiles on native targets; in the browser the same signature sends a
 /// request. The macro also defines a module with the function's name that
 /// holds `PATH` and, on native targets, `route()`.
 ///
@@ -188,7 +241,7 @@ macro_rules! server_fn {
             #[allow(unused_mut)]
             let mut body = String::new();
             $($crate::server::__write_arg(&mut body, stringify!($arg), &$arg);)*
-            $crate::server::__call::<$ok>($name::PATH, body).await
+            $crate::server::__call::<$ok, $err>($name::PATH, body).await
         }
 
         #[allow(non_snake_case, dead_code)]
@@ -231,11 +284,11 @@ macro_rules! server_fn {
                     })();
                     match parsed {
                         Some(($($arg,)*)) => {
-                            let result: Result<$ok, $crate::server::ServerFnError> =
+                            let result: Result<$ok, $err> =
                                 super::$name($($arg),*).await;
                             $crate::Transfer::to_transfer(&result)
                         }
-                        None => $crate::server::__bad_args::<$ok>(),
+                        None => $crate::server::__bad_args::<$ok, $err>(),
                     }
                 })
             }
