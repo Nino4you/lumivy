@@ -472,29 +472,60 @@ assert_eq!(render_to_string(&v), "<div><span>Welcome</span><button>Logout</butto
 
 ## 9. Components
 
-A component is a function returning a `View`; name it in PascalCase to use it as a tag. Props are positional arguments in signature order — a literal prop passes a Rust value (`label="Neu"` → `&str`), an expression prop passes its value (`title={name}`) — and children become the last argument as a `View` when present (a self-closing tag passes none, so its signature has no `View` parameter). A path works too: `<ui::Box flag>{child}</ui::Box>` calls `ui::Box(flag, child)` and converts the result with `.into()`.
+A component is a function that returns a `View`. Name it in PascalCase, put `#[component]` on it and use it as a tag. Props are matched to the parameters by name, in any order. An unknown, missing or repeated prop is a compile error at that prop.
 
 ```rust
-use lumivy::{render_to_string, view, View};
+use lumivy::{component, render_to_string, view, View};
 
-#[allow(non_snake_case)]
-fn Badge(label: &str) -> View {
-    view! { <span class="badge">{label}</span> }
+#[component]
+fn Badge(label: &str, #[prop(default = 1)] level: u8) -> View {
+    view! { <span class="badge">{label}{level}</span> }
 }
 
-#[allow(non_snake_case)]
-fn Card(title: &str, children: View) -> View {
-    view! { <section class="card"><h2>{title}</h2>{children}</section> }
+#[component]
+fn Card(
+    title: &str,
+    #[prop(optional)] note: Option<String>,
+    #[prop(default)] children: View,
+) -> View {
+    view! {
+        <section class="card">
+            <h2>{title}</h2>
+            {note.map(|n| view! { <small>{n}</small> })}
+            {children}
+        </section>
+    }
 }
 
 let v = view! {
-    <Card title="Hi">
-        <Badge label="Neu" />
-        <p>"Body"</p>
+    <Card note={"New".to_string()} title="Hi">
+        <Badge level=2 label="Neu" />
+        <Badge label="Alt" />
     </Card>
 };
-assert_eq!(render_to_string(&v), r#"<section class="card"><h2>Hi</h2><span class="badge">Neu</span><p>Body</p></section>"#);
+assert_eq!(render_to_string(&v), r#"<section class="card"><h2>Hi</h2><small>New</small><span class="badge">Neu2</span><span class="badge">Alt1</span></section>"#);
 ```
+
+| Parameter | Left out | Given |
+| --- | --- | --- |
+| `n: T` | compile error | passed as is |
+| `#[prop(default)] n: T` | `T::default()` | passed as is |
+| `#[prop(default = expr)] n: T` | `expr`, evaluated on every call | passed as is |
+| `#[prop(optional)] n: Option<T>` | `None` | wrapped in `Some`: pass a `T` |
+| `#[prop(into)] n: T` | | converted with `.into()`, can be combined: `#[prop(optional, into)]` |
+
+- A literal passes a Rust value (`label="Neu"` is a `&str`), `title={name}` passes the expression and a bare `open` passes `true`. `aria-label` sets the parameter `aria_label`.
+- The content of the tag goes to the parameter `children: View`. Without that parameter content is an error. Use `#[prop(default)]` or `#[prop(optional)]` to allow a self-closing tag.
+- To forward an `Option` you already have, use `#[prop(default)] n: Option<T>`.
+- The tag becomes a plain function call, so named props and defaults cost nothing at run time. Closures infer their argument types from the signature, also for `impl Fn(..)` parameters. Prop expressions run in signature order.
+- `default = expr` needs a parameter type without generic parameters of the function. Names in `expr` are looked up where the component is defined.
+- Doc comments on parameters are allowed and become a "Props" list in rustdoc.
+- `#[component]` also defines a hidden macro with the component's name, and with `default = expr` a hidden type. A struct or enum of the same name in the same module then conflicts. Older compilers such as Rust 1.81 also reject a component that has the same name as one from a `*` import in its module.
+- Paths work too: `<ui::Card title="Hi" />`. A component must be an item, not a local variable. Insert the result of a closure with `{render()}`.
+
+### Without `#[component]`
+
+A plain function works as a tag as well, but its props are positional: they are passed in written order, their names are ignored and the content becomes the last argument. Swapped props go unnoticed, so a tag with two or more of them gives a deprecation warning. Associated functions such as `<Panel::Header />` are always called this way, without the warning, because `#[component]` works on free functions only.
 
 ## 10. `class` and `style`
 

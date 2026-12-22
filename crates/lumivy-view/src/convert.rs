@@ -106,6 +106,14 @@ pub mod __view_convert {
         v
     }
 
+    #[deprecated(
+        note = "props of a function without `#[component]` are positional: names are not checked, so swapped props go unnoticed. Put `#[component]` on the function."
+    )]
+    #[inline(always)]
+    pub fn positional_props<T>(v: T) -> T {
+        v
+    }
+
     pub trait IntoAttrKind {
         fn __lumivy_into_attr(&self) -> AttrValue;
     }

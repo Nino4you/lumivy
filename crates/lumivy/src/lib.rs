@@ -129,6 +129,8 @@ pub use lumivy_view as __view_crate;
 pub use lumivy_view::__lazy_attr as lazy;
 #[doc(hidden)]
 pub use lumivy_view::__view_impl;
+#[doc(inline)]
+pub use lumivy_view::component;
 
 /// Expansion target of [`lazy`]: calls the body directly. Builds with the
 /// `split` feature on `wasm32` load the body's chunk first.

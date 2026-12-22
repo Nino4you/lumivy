@@ -52,6 +52,6 @@ let ui = view! {
 };
 ```
 
-Components are plain functions returning a `View`; see the root
+Components are functions returning a `View`, with named props through `#[component]`; see the root
 [`README.md`](../../README.md) and [`docs/`](../../docs/) for the full
 workspace layout, routing, hydration, and i18n primitives.

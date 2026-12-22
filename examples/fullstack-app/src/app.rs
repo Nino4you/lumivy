@@ -4,9 +4,9 @@
 use lumivy::i18n::{I18n, Locale};
 use lumivy::router::{nav_link, routes_view, GuardDecision, Router, Routes};
 use lumivy::{
-    create_hydrated_transfer_resource, error_boundary, for_each, head, portal, provide_context,
-    show, show_or, signal, suspense_resource, use_context, view, NodeRef, Resource, ResourceSetter,
-    Scope, Signal, View,
+    component, create_hydrated_transfer_resource, error_boundary, for_each, head, portal,
+    provide_context, show, show_or, signal, suspense_resource, use_context, view, NodeRef,
+    Resource, ResourceSetter, Scope, Signal, View,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -65,7 +65,7 @@ fn build_i18n() -> Rc<I18n> {
     ))
 }
 
-#[allow(non_snake_case)]
+#[component]
 fn NavBar(router: Router) -> View {
     let ctx = use_context::<AppCtx>().expect("AppCtx provided");
     let i18n = ctx.i18n.clone();
