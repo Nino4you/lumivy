@@ -1,4 +1,4 @@
-use lumivy_router::{parse_query, Params};
+use lumivy_router::{parse_query, query_all, Params};
 
 fn params(pairs: &[(&str, &str)]) -> Params {
     pairs
@@ -18,13 +18,19 @@ fn lone_question_mark_yields_empty_params() {
 }
 
 #[test]
-fn key_without_equals_is_dropped() {
-    // No '=' -> split_once fails -> filter_map drops the pair.
-    assert_eq!(parse_query("flag"), Params::new());
-    assert_eq!(parse_query("?flag"), Params::new());
-    // Mixed with a valid pair: only the valid pair survives.
-    assert_eq!(parse_query("flag&b=2"), params(&[("b", "2")]));
-    assert_eq!(parse_query("b=2&flag"), params(&[("b", "2")]));
+fn key_without_equals_has_an_empty_value() {
+    assert_eq!(parse_query("flag"), params(&[("flag", "")]));
+    assert_eq!(
+        parse_query("?flag&b=2"),
+        params(&[("flag", ""), ("b", "2")])
+    );
+}
+
+#[test]
+fn query_all_keeps_repeated_keys_and_stops_at_the_hash() {
+    assert_eq!(query_all("?t=a&x=1&t=b+c&t#t=d", "t"), ["a", "b c", ""]);
+    assert!(query_all("a=1", "t").is_empty());
+    assert_eq!(parse_query("a=1#b=2"), params(&[("a", "1")]));
 }
 
 #[test]

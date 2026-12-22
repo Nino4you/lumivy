@@ -223,8 +223,8 @@ fn query_duplicate_collision_is_post_decode_last_wins() {
 }
 
 #[test]
-fn query_plus_is_literal_and_decode_is_once() {
-    assert_eq!(parse_query("a=b+c")["a"], "b+c");
+fn query_plus_is_a_space_and_decode_is_once() {
+    assert_eq!(parse_query("a=b+c")["a"], "b c");
     assert_eq!(parse_query("a=b%2Bc")["a"], "b+c");
     assert_eq!(parse_query("a=%2520")["a"], "%20");
     assert_eq!(parse_query("a=100%25")["a"], "100%");
@@ -244,7 +244,7 @@ fn query_existing_edge_semantics_unchanged() {
     // Pinned by tests/query_edge.rs; inputs without '%' are unaffected.
     assert_eq!(parse_query(""), Params::new());
     assert_eq!(parse_query("?"), Params::new());
-    assert_eq!(parse_query("flag&b=2").len(), 1);
+    assert_eq!(parse_query("flag&b=2").len(), 2);
     assert_eq!(parse_query("a=")["a"], "");
     assert_eq!(parse_query("a=b=c")["a"], "b=c");
     assert_eq!(parse_query("?a=1&b=two&empty=")["b"], "two");

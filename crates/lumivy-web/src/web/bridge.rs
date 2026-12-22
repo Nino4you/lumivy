@@ -240,6 +240,16 @@ export function lumivy_op(op, a, b, c) {
             return a === 0 ? +!!e.ctrlKey : a === 1 ? +!!e.shiftKey : a === 2 ? +!!e.altKey : +!!e.metaKey;
         }
         case 24: return (CUR_EV instanceof MouseEvent) ? CUR_EV.button : 0;
+        case 26: {
+            // Clicks that ask for a new tab, window or download stay with the browser.
+            const e = CUR_EV, l = e && e.target.closest && e.target.closest('a');
+            if (!e) return 1;
+            const t = l && l.getAttribute('target');
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button > 0
+                || (t && t !== '_self') || (l && l.hasAttribute('download'))) return 0;
+            e.preventDefault();
+            return 1;
+        }
         case 25: return (NODES[a] && NODES[a] === NODES[b]) ? 1 : 0;
         default: return 0;
     }
@@ -923,6 +933,12 @@ pub(crate) fn read_ssr_script(id: &str) -> Option<String> {
 }
 
 // --- Active DOM event accessors ---
+
+/// Take over a click on a router link. `false`: leave it to the browser.
+#[inline]
+pub(super) fn ev_take_link() -> bool {
+    lumivy_op(26, 0, 0, 0) != 0
+}
 
 #[inline]
 pub(super) fn ev_prevent_default() {

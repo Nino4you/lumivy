@@ -35,6 +35,16 @@ follows an `.await`; writes need no check.
 hydration. Content that has to be in the first HTML, for search engines or
 without JavaScript, belongs outside a portal.
 
+### Router
+
+- Guards also run for the start path, when `router_view` or `routes_view` is
+  created. Register them before. `req.from` is empty in that run.
+- `router.path()` includes query and hash after back and forward too. Compare
+  with `router.resolve_current()` or `match_pattern` instead of `==`.
+- `parse_query` returns `flag` for `?flag` and a space for `+`.
+- The router scrolls after navigation. Remove your own code for it or call
+  `router.scroll_on_navigate(false)`.
+
 ## 0.3 to 0.4
 
 The old `Router::current` field only warns. Exhaustive `match`es on

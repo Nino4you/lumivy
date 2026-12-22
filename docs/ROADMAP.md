@@ -6,6 +6,7 @@
 - **Server and memory safety fixes**: JSON nesting is limited to 128 levels, so a small hostile request can no longer abort a server, and a computed that disposes its own scope no longer frees a borrowed value.
 - **Reactive core fixes**: parent effects run before the effects they own, form fields leave the form with their branch, a panicking cleanup no longer skips the rest, `provide_context` works inside effects, and plain reads in list rows no longer subscribe the whole list.
 - **SSR and hydration fixes**: portals no longer force the nodes around them to be rebuilt, `<script>` / `<style>` text and leading line breaks in `<pre>` survive SSR, islands registered late still hydrate, and streams support a CSP nonce.
+- **Router fixes**: guards cover the start path and ignore extra slashes, modified clicks stay with the browser, query and hash survive back and forward, pages scroll and focus as visitors expect, and active links work below their target.
 
 ## Done on main (unreleased, planned for 0.4)
 

@@ -85,8 +85,8 @@ lumivy_core::__local_storage! {
 
 fn run_with_current_event(is_spa_link: bool, handler: &dyn Fn()) {
     with_dom_event(|| {
-        if is_spa_link {
-            bridge::ev_prevent_default();
+        if is_spa_link && !bridge::ev_take_link() {
+            return;
         }
         handler();
     });

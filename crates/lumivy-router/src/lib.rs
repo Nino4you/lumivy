@@ -18,11 +18,13 @@ use std::collections::BTreeMap;
 
 pub type Params = BTreeMap<String, String>;
 
-pub use encoding::{parse_query, percent_decode};
+pub use encoding::{parse_query, percent_decode, query_all};
 pub use guard::{GuardDecision, NavOutcome, NavRequest};
 pub use nested::{routes_view, Outlet, Routes};
 pub use route::Route;
-pub use router::{link, nav_link, router_view, CurrentPath, MemoryHistory, Router};
+pub use router::{
+    link, nav_link, nav_link_prefix, router_view, CurrentPath, MemoryHistory, Router,
+};
 pub use typed::{get_bool, get_i64, get_str, TypedParams};
 
 #[cfg(test)]

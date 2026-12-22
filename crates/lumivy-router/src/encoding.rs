@@ -135,13 +135,36 @@ pub fn percent_decode(component: &str) -> String {
     percent_decode_cow(component).into_owned()
 }
 
-/// Parse `a=1&b=two`, percent-decoding keys and values (after splitting on
-/// raw `&`/`=`). `+` stays literal. Duplicate keys: last value wins.
-pub fn parse_query(qs: &str) -> Params {
+fn query_pairs(qs: &str) -> impl Iterator<Item = (String, String)> + '_ {
+    let qs = qs.split_once('#').map_or(qs, |(qs, _)| qs);
     qs.trim_start_matches('?')
         .split('&')
         .filter(|s| !s.is_empty())
-        .filter_map(|pair| pair.split_once('='))
-        .map(|(k, v)| (percent_decode(k), percent_decode(v)))
+        .map(|pair| {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            (query_decode(k), query_decode(v))
+        })
+}
+
+fn query_decode(part: &str) -> String {
+    if part.contains('+') {
+        percent_decode(&part.replace('+', " "))
+    } else {
+        percent_decode(part)
+    }
+}
+
+/// Parse `a=1&b=two`, decoding keys and values like form data: `%XX` and `+`
+/// for a space. A key without `=` gets an empty value. Duplicate keys: last
+/// value wins, see [`query_all`] for all of them. Stops at `#`.
+pub fn parse_query(qs: &str) -> Params {
+    query_pairs(qs).collect()
+}
+
+/// All values of `key` in a query string, in order: `query_all("t=a&t=b", "t")`.
+pub fn query_all(qs: &str, key: &str) -> Vec<String> {
+    query_pairs(qs)
+        .filter(|(k, _)| k == key)
+        .map(|(_, v)| v)
         .collect()
 }

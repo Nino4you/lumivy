@@ -33,11 +33,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `</script`, `<!--` and `</style`. Escaped code never ran as written.
 - Keys of streamed suspense boundaries that contain characters outside
   `[A-Za-z0-9_.:-]` get an encoded label, so `a/b` and `a_b` no longer meet.
+- **Behavior change:** route guards also run for the start path. A redirect
+  replaces it, a blocked start path renders the 404 view.
+- **Behavior change:** `parse_query` reads `+` as a space and keeps keys
+  without `=` with an empty value.
+- In the browser the router path now includes query and hash everywhere,
+  including after back and forward. A new `#hash` alone skips guards and keeps
+  the page of `router_view` mounted.
+- Navigation scrolls to the top or to the `#hash` target, back and forward
+  restore the position. Turn it off with `Router::scroll_on_navigate(false)`.
+- A click on a link to the current URL no longer adds a history entry.
 
 ### Added
 
 - `Signal::is_alive()` tells whether a signal was freed, for example after an
   `.await`.
+- `nav_link_prefix` stays active below its target, `query_all` returns repeated
+  query keys, `Router::focus_on_navigate` moves the focus after a page change
+  and `Router::check_start` runs the guards for the start path.
 - `StreamOptions::nonce` puts a CSP nonce on the inline scripts of a stream.
 
 ### Security
@@ -56,6 +69,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read outdated state, for example `opt.get().unwrap()` after `opt.set(None)`.
 - `Form::submit()` and `is_valid()` panicked after a branch with a field was
   closed.
+- `add_route_guard("/admin/")` never ran for the route `/admin`. Extra slashes
+  no longer matter and an unknown pattern is reported on the console.
+- Ctrl, Cmd, Shift and Alt clicks and links with `target` or `download` open
+  the way the browser does it instead of navigating in place.
+- `/docs#intro` matched no route.
+- A guard that blocks the back button returned the wrong history entry.
+- `nav_link` was inactive on `/docs/` for a link to `/docs`.
 - A `show` or `dyn_view` region whose signal changed while the page was being
   built or hydrated kept the old content.
 - An island whose component is registered after `islands().start()` hydrates

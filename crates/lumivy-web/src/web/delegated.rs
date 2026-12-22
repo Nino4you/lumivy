@@ -116,8 +116,8 @@ fn dispatch_click(packed: u32) {
     if let Some(wrap) = hooks::current_event_wrap() {
         wrap(is_spa_link, &*handler);
     } else {
-        if is_spa_link {
-            bridge::ev_prevent_default();
+        if is_spa_link && !bridge::ev_take_link() {
+            return;
         }
         handler();
     }

@@ -13,8 +13,9 @@ pub enum GuardDecision {
 }
 
 /// Snapshot handed to guards for one hop of an attempt. `from` is the
-/// committed path of the original attempt on every hop; `to` is this
-/// hop's target (may carry a query string).
+/// committed path of the original attempt on every hop, and empty when the
+/// start path is checked; `to` is this hop's target (may carry a query string
+/// and a hash).
 #[derive(Clone, Debug)]
 pub struct NavRequest<'a> {
     pub from: &'a str,
@@ -42,6 +43,22 @@ pub(crate) type GuardFn = Rc<dyn Fn(&NavRequest<'_>) -> GuardDecision + 'static>
 pub(crate) struct Guards {
     pub(crate) global: Vec<GuardFn>,
     pub(crate) by_pattern: BTreeMap<String, Vec<GuardFn>>,
+}
+
+/// Result of the guard run for the start path.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Start {
+    #[default]
+    Pending,
+    Checked,
+    Redirected,
+    Blocked,
+}
+
+#[derive(Default)]
+pub(crate) struct NavState {
+    pub(crate) navigating: Cell<bool>,
+    pub(crate) start: Cell<Start>,
 }
 
 /// Max redirects per attempt before declaring a loop.

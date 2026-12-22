@@ -100,7 +100,7 @@ impl<'a> StackSegs<'a> {
 
     #[inline]
     pub(crate) fn parse(path: &'a str) -> Self {
-        let clean = match path.as_bytes().iter().position(|&b| b == b'?') {
+        let clean = match path.as_bytes().iter().position(|&b| b == b'?' || b == b'#') {
             Some(q) => unsafe { path.get_unchecked(..q) },
             None => path,
         };
