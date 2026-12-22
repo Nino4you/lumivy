@@ -53,6 +53,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `lumivy::server::context()` gives server functions the request: headers,
+  cookies and values shared for the request. They can set status, headers and
+  cookies (`Cookie`). Pages read it with `ServerContext::current()` during SSR
+  and can redirect.
+- `ServerFns::respond` answers a server function request completely, with
+  status and headers. It rejects requests that a form of another site could
+  send.
 - `server_fn!` functions can return their own error type. It implements
   `Transfer` and `From<ServerFnError>`, and the browser gets the same variant.
 - `ServerFnError::kind()` tells network failures, HTTP errors, unreadable

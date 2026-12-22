@@ -12,6 +12,7 @@
 
 - **Pull-based computeds**: computeds recompute when they are read, at most once per change, and never see half-updated inputs, also inside `batch`. Dependencies follow the latest run, subscribing takes constant time, and stacked computeds no longer take exponential time. Behavior change, see the [migration guide](migration.md#computeds-run-when-they-are-read).
 - **Typed server errors**: `server_fn!` functions return their own error enums, `transfer!` covers enum variants with data, and `ServerFnError::kind()` separates network failures from server errors.
+- **Server context**: server functions and server-rendered pages read headers, cookies and shared values of their request and set status, headers and cookies. `ServerFns::respond` answers requests of any HTTP stack. See [server-functions.md](server-functions.md#headers-cookies-and-status).
 
 ## Completed (0.4.0, 17 December 2026)
 
