@@ -231,7 +231,7 @@ impl DomBackend for WebDom {
         }
         self.flush_mounts();
         scope.on_cleanup(move || {
-            portal_scope.dispose();
+            portal_scope.dispose_all();
             for n in nodes {
                 bridge::remove_id(n.id());
             }

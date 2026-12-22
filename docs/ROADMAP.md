@@ -1,5 +1,9 @@
 # Roadmap
 
+## Done on main (after 0.4.0)
+
+- **Branch-owned signals are freed**: replaced `dyn_view` / `show` branches and removed list rows release their signals, and stale handles are checked instead of reading freed memory (issue #29). Behavior change, see the [migration guide](migration.md#04-to-the-next-release).
+
 ## Done on main (unreleased, planned for 0.4)
 
 - **Lumivy Lens**: see why the UI updated. Update contracts (`testing::mount`, `DomOps`, `assert_updates!`) check the DOM operations one interaction causes. The `lens` feature (off by default, zero cost without it) records which signals changed and which effects, computeds and bindings ran, each with its source line, down to the `view!` tag that built the element. In the browser an overlay highlights every changed element and counts the DOM updates since the last input (Alt+Shift+L). See [lens.md](lens.md).

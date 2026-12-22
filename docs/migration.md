@@ -4,6 +4,31 @@ Each section lists what you have to change when you upgrade. Releases not
 listed need no changes. See [API stability](stability.md) for what may still
 change before 1.0, and the [changelog](../CHANGELOG.md) for everything new.
 
+## 0.4 to the next release
+
+### Signals end with their branch
+
+A signal created while building a `dyn_view` / `show` branch or a
+`for_each` row is freed when that branch or row is replaced. Before, it
+stayed in memory until the page was closed. Writes to a freed signal do
+nothing, reads panic.
+
+Code that keeps such a signal in a global, an outer signal or a context has
+to create it outside the branch:
+
+```rust,ignore
+// before: `draft` is stored outside but created inside the branch
+dyn_view(move || { let draft = signal(String::new()); last.set(Some(draft)); .. })
+
+// after
+let draft = signal(String::new());
+dyn_view(move || { last.set(Some(draft)); .. })
+```
+
+Event handlers may close their own view and still read its signals until
+they return. In async code check `Signal::is_alive` before a read that
+follows an `.await`; writes need no check.
+
 ## 0.3 to 0.4
 
 The old `Router::current` field only warns. Exhaustive `match`es on

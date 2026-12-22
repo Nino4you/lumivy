@@ -280,6 +280,9 @@ Register `on_cleanup` inside a scoped builder. A browser cleanup can cancel
 a timer or subscription. Dropping a `Mount` stops bindings and listeners.
 `Scope::dispose` leaves signal handles readable. `Scope::dispose_all` also
 frees the signals it owns. Avoid returning those handles from `with_ssr_scope`.
+A replaced `dyn_view` or `show` branch and a removed list row also free their
+signals: later writes do nothing, reads panic. Create signals that must
+outlive a branch outside it, and check `Signal::is_alive` after an `.await`.
 
 ## resources
 

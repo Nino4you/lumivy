@@ -460,7 +460,7 @@ impl Runtime {
             header.sub0.set(NONE_KEY);
             return;
         }
-        let sig_id = header.sig_id;
+        let sig_id = header.sig_id.get();
         {
             let _prop = self.enter_prop();
             let _ = self.notify_one(sub0, sig_id);
@@ -526,7 +526,7 @@ impl Runtime {
                     header.sub0.set(NONE_KEY);
                     return;
                 }
-                let sig_id = header.sig_id;
+                let sig_id = header.sig_id.get();
                 let _prop = self.enter_prop();
                 let _ = self.notify_one(sub0, sig_id);
                 drop(_prop);
@@ -553,7 +553,7 @@ impl Runtime {
         };
         let alive0 = alive(sub0);
         let alive1 = alive(sub1);
-        let sig_id = header.sig_id;
+        let sig_id = header.sig_id.get();
         if (!alive0 || !alive1) && header.sub0.get() != SPILLED_KEY {
             match (alive0, alive1) {
                 (true, true) => {}
@@ -594,7 +594,7 @@ impl Runtime {
                 }
             }
         };
-        let sig_id = header.sig_id;
+        let sig_id = header.sig_id.get();
         let any_dead = unsafe {
             let comps = &*self.comps.get();
             subs.as_slice().iter().any(|&k| {
@@ -732,7 +732,7 @@ impl Runtime {
                 self.state.set(STATE_FLUSHING);
                 let prev_current = self.current_comp.get();
                 let prev_scope = self.current_scope.replace(NONE_KEY);
-                let prev_sig = self.notifying_sig.replace(header.sig_id);
+                let prev_sig = self.notifying_sig.replace(header.sig_id.get());
                 let prev_comp = self.notifying_comp.get();
                 let _fg = DirectFlushGuard {
                     rt: self,

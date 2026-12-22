@@ -86,7 +86,9 @@ impl Scope {
     }
 
     /// Dispose this scope and also free all `Signal` allocations created
-    /// while this scope (or `with_ssr_scope`) was active.
+    /// while this scope (or `with_ssr_scope`) was active. Handles to them
+    /// become stale: writes do nothing, reads panic. Inside an event handler
+    /// or a [`spawn_local`](crate::spawn_local) poll the values go when it returns.
     pub fn dispose_all(&self) {
         #[cfg(target_arch = "wasm32")]
         crate::runtime::enable_comp_disposed_hook();
@@ -258,6 +260,28 @@ pub fn with_ssr_scope<R>(f: impl FnOnce() -> R) -> R {
     let prev_ssr = RT.with(|rt| rt.ssr_scope.replace(scope.key));
     let _guard = SsrGuard { scope, prev_ssr };
     scope.run(f)
+}
+
+/// Run `f` as one event or task turn: signals freed by a branch swap inside
+/// `f` stay readable until `f` returns, so a handler can close its own view
+/// and still use its state. For renderers and executors.
+#[doc(hidden)]
+pub fn __turn<R>(f: impl FnOnce() -> R) -> R {
+    struct TurnGuard;
+    impl Drop for TurnGuard {
+        fn drop(&mut self) {
+            let _ = RT.try_with(|rt| {
+                let depth = rt.turn_depth.get() - 1;
+                rt.turn_depth.set(depth);
+                if depth == 0 && !rt.retired.borrow().is_empty() {
+                    rt.drain_retired();
+                }
+            });
+        }
+    }
+    RT.with(|rt| rt.turn_depth.set(rt.turn_depth.get() + 1));
+    let _guard = TurnGuard;
+    f()
 }
 
 /// Run `f`, deferring all notifications until it returns.
