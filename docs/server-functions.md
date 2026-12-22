@@ -117,4 +117,7 @@ Unknown keys are skipped and missing `Option` fields read as `None`, so a
 newer server can add fields. The JSON escapes `<`, `>` and `&`, so values are
 safe inside HTML attributes and `<script>` tags.
 
+Input nested deeper than 128 arrays and objects is rejected, including values
+of recursive types. The body size limit is still up to your HTTP stack.
+
 The full example is the guestbook in `examples/fullstack-app`.

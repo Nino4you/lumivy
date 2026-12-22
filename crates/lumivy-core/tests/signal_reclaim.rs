@@ -102,3 +102,48 @@ fn boxes_are_reused_across_types_of_one_layout() {
         assert_eq!((c.get(), d.get()), (i as f64, !i));
     }
 }
+
+#[test]
+fn a_computed_that_drops_its_own_scope_keeps_a_borrowed_value() {
+    struct Loud(u32, Rc<Cell<u32>>);
+    impl Clone for Loud {
+        fn clone(&self) -> Self {
+            Loud(self.0, self.1.clone())
+        }
+    }
+    impl PartialEq for Loud {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Drop for Loud {
+        fn drop(&mut self) {
+            if self.0 == 1 {
+                self.1.set(self.1.get() + 1);
+            }
+        }
+    }
+    let drops = Rc::new(Cell::new(0));
+    let trigger = signal(1u32);
+    let scope = Scope::new();
+    let d = drops.clone();
+    let c = scope.run(|| {
+        lumivy_core::computed(move || {
+            let n = trigger.get();
+            if n == 2 {
+                scope.dispose_all();
+            }
+            Loud(n, d.clone())
+        })
+    });
+    let before = drops.get();
+    c.with_untracked(|v| {
+        trigger.set(2);
+        assert_eq!(drops.get(), before, "value freed under a live borrow");
+        assert_eq!(v.0, 1);
+    });
+    // The next release also frees what waited for the borrow.
+    freed(1);
+    assert_eq!(drops.get(), before + 1);
+    assert!(!c.as_signal().is_alive());
+}
