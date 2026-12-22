@@ -28,6 +28,25 @@ Latest measured release results (Windows x86_64):
 | `lumivy_demo_bg.wasm` (`--profile wasm-release` + `wasm-bindgen`) | **33,424 B raw / 14,618 B gzip** | <= 45,000 B raw / <= 18,000 B gzip | `cargo run -p lumivy-cli -- build --example demo --release --no-opt` |
 | Demo initial load (WASM + JS + imported snippets) | **56,000 B raw / 20,361 B gzip** | <= 24,000 B gzip | same, `initial` row |
 
+The signal rows were measured before computeds became pull-based (after
+0.4.0). On one Linux machine (Xeon 2.1 GHz, best of several runs) that change
+moved them like this:
+
+| Metric | Before | After |
+|---|---|---|
+| `signal_single` | 7.8 ns | 10.4 ns |
+| `signal_batch_100` | 3.2 ns | 2.1 ns |
+| `signal_diamond` | 32 ns | 56 ns |
+| `signal_large_batch_500` | 5.0 us | 6.7 us |
+| `signal_fanout_100` / `signal_fanout_1000` | 0.60 / 6.3 us | 0.88 / 8.9 us |
+| effect with 100 sources, one changes | 0.10 us | 0.36 us |
+| create and dispose 2,000 effects on one signal | 2.5 ms | 0.11 ms |
+| 60 stacked computeds in diamonds, one change | 4,194,300 runs | at most 60 runs |
+
+The extra time buys correct values: each run checks its sources against the
+previous run and forgets the ones it no longer reads, and a computed is marked
+first and calculated when it is needed.
+
 The bundle measurements use Rust 1.97 on Linux, `wasm-bindgen` 0.2.130
 and gzip level 9 without a filename. Release builds preserve target features
 until `wasm-bindgen` removes symbol names and producer metadata. The limits

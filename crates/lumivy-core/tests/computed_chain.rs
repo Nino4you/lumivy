@@ -88,24 +88,29 @@ fn unchanged_intermediate_value_does_not_recompute_downstream() {
     // A changes, B (parity) does not: C must not re-evaluate.
     a.set(2);
     assert_eq!(b.get(), 0);
-    assert_eq!(c_evals.get(), after_init);
     assert_eq!(c.get(), 0);
+    assert_eq!(c_evals.get(), after_init);
 
     a.set(4);
-    assert_eq!(c_evals.get(), after_init);
     assert_eq!(c.get(), 0);
+    assert_eq!(c_evals.get(), after_init);
 
     // A changes B for real: C re-evaluates exactly once.
     a.set(5);
     assert_eq!(b.get(), 1);
-    assert_eq!(c_evals.get(), after_init + 1);
+    assert_eq!(
+        c_evals.get(),
+        after_init,
+        "computeds run when they are read"
+    );
     assert_eq!(c.get(), 100);
+    assert_eq!(c_evals.get(), after_init + 1);
 
     // B unchanged again: no further downstream evaluation.
     a.set(7);
     assert_eq!(b.get(), 1);
-    assert_eq!(c_evals.get(), after_init + 1);
     assert_eq!(c.get(), 100);
+    assert_eq!(c_evals.get(), after_init + 1);
 }
 
 #[test]

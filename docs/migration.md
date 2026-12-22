@@ -29,6 +29,32 @@ Event handlers may close their own view and still read its signals until
 they return. In async code check `Signal::is_alive` before a read that
 follows an `.await`; writes need no check.
 
+### Computeds run when they are read
+
+A computed used to run right after every change of its sources, twice at
+creation. Now it runs once at creation and then only when somebody reads it
+or an effect depends on it. Move side effects out of computeds:
+
+```rust,ignore
+// before: logged on every change
+let total = computed(move || { let t = sum(items); log(t); t });
+
+// after
+let total = computed(move || sum(items));
+effect(move || log(total.get()));
+```
+
+Effects and computeds also forget signals that their latest run did not
+read. An effect that should react to a signal has to read it in every run:
+
+```rust,ignore
+// before: kept reacting to `b` after the first run
+effect(move || { if first.replace(false) { b.get(); } work(); });
+
+// after
+effect(move || { b.get(); work(); });
+```
+
 ### Portals are not in the server HTML
 
 `portal` renders nothing in SSR, the browser adds the content during

@@ -1,6 +1,4 @@
 use crate::effect::Effect;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::runtime::subscribe_slow;
 #[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
 use crate::runtime::trap_wasm;
 use crate::runtime::{
@@ -75,13 +73,14 @@ fn panic_freed() -> ! {
     panic!("signal read after the view branch or scope that created it was disposed")
 }
 
-/// One shared check keeps every `get`/`with` instance small.
-#[cfg(target_arch = "wasm32")]
-#[inline(never)]
-fn check_live(header: &SignalHeader, gen: u32) {
-    if header.sig_id.get() as u32 != gen {
-        panic_freed();
-    }
+/// Bring the value up to date and tell whether the signal still exists.
+/// One shared function keeps every `get`/`set` instance small on wasm.
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn settle(header: &SignalHeader, gen: u32) -> bool {
+    // SAFETY: a signal box never outlives its runtime.
+    unsafe { &*header.rt }.refresh(header);
+    header.sig_id.get() as u32 == gen
 }
 
 struct BorrowGuard<'a>(&'a Cell<u32>);
@@ -158,7 +157,8 @@ impl<T> Signal<T> {
     /// Boxes are never deallocated while the runtime lives, so the header is
     /// readable even for a stale handle.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    fn header(&self) -> &SignalHeader {
+    pub(crate) fn header(&self) -> &SignalHeader {
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         unsafe { &*(self.ptr as *const SignalHeader) }
     }
 
@@ -169,26 +169,25 @@ impl<T> Signal<T> {
         self.header().sig_id.get() as u32 == self.gen
     }
 
-    /// The signal's box; panics if the signal was freed.
+    /// The signal's box, up to date; panics if the signal was freed.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
     fn live(&self) -> &SignalBox<T> {
-        #[cfg(target_arch = "wasm32")]
-        check_live(self.header(), self.gen);
-        #[cfg(not(target_arch = "wasm32"))]
-        if !self.is_alive() {
+        if !settle(self.header(), self.gen) {
             panic_freed();
         }
+        // SAFETY: signal boxes are never deallocated while the runtime lives. The
+        // value is there because the signal is alive.
         unsafe { &*self.ptr }
     }
 
     /// Keep the allocation alive if its owner scope is disposed before `unpin`.
     #[inline]
     pub(crate) fn pin(&self) {
-        let header = &self.live().header;
+        let header = self.header();
         let pins = header.pins.get();
         assert!(
-            pins & SIGNAL_DETACHED == 0 && pins < SIGNAL_PIN_MASK,
+            self.is_alive() && pins < SIGNAL_PIN_MASK,
             "signal pin overflow or use after scope disposal"
         );
         header.pins.set(pins + 1);
@@ -219,54 +218,29 @@ impl<T> Signal<T> {
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn subscribe_current(&self) {
-        let sb = unsafe { &*self.ptr };
-        let rt = unsafe { &*sb.header.rt };
-        #[cfg(target_arch = "wasm32")]
-        {
-            rt.subscribe_header(&sb.header);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let cur = rt.current_comp.get();
-            if cur != NONE_KEY
-                && sb.header.sub0.get() != cur
-                && sb.header.sub1.get() != cur
-                && !(rt.notifying_comp.get() == cur
-                    && rt.notifying_sig.get() == sb.header.sig_id.get())
-            {
-                subscribe_slow(&sb.header, rt, cur);
-            }
-        }
+        let header = self.header();
+        // SAFETY: a signal box never outlives its runtime.
+        unsafe { &*header.rt }.track(header);
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn notify_all(&self) {
         #[cfg(feature = "lens")]
         crate::lens::signal_set(self.ptr as usize);
-        let sb = unsafe { &*self.ptr };
-        #[cfg(target_arch = "wasm32")]
-        {
-            let rt = unsafe { &*sb.header.rt };
-            rt.notify_header(&sb.header);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let sub0 = sb.header.sub0.get();
-            if sub0 != NONE_KEY {
-                let rt = unsafe { &*sb.header.rt };
-                rt.notify_signal(&sb.header, sub0);
-            }
-        }
+        let header = self.header();
+        // SAFETY: a signal box never outlives its runtime.
+        unsafe { &*header.rt }.notify(header);
     }
 
     /// Borrowed tracked read: subscribes like [`Signal::get`], but `f`
     /// receives `&T` instead of a clone. The closure runs under the
     /// borrow — do not `set`/`update` this signal inside it.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let sb = self.live();
         self.subscribe_current();
         let _guard = BorrowGuard::new(&sb.header.borrow);
+        // SAFETY: `live` checked the value, and the guard keeps writers out.
         f(unsafe { &*sb.value.get() })
     }
 
@@ -276,6 +250,7 @@ impl<T> Signal<T> {
     pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let sb = self.live();
         let _guard = BorrowGuard::new(&sb.header.borrow);
+        // SAFETY: `live` checked the value, and the guard keeps writers out.
         f(unsafe { &*sb.value.get() })
     }
 
@@ -285,14 +260,17 @@ impl<T> Signal<T> {
     /// `PartialEq`.
     #[inline]
     pub fn set_always(&self, v: T) {
-        if !self.is_alive() {
+        if !settle(self.header(), self.gen) {
             return;
         }
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         let sb = unsafe { &*self.ptr };
         if sb.header.borrow.get() == BORROW_PLAIN_BIT {
+            // SAFETY: alive, not borrowed, and dropping a plain scalar runs no code.
             unsafe { *sb.value.get() = v };
         } else {
             let _guard = BorrowMutGuard::new(&sb.header.borrow);
+            // SAFETY: alive, and the guard keeps other borrows out.
             unsafe { *sb.value.get() = v };
         }
         self.notify_all();
@@ -301,12 +279,14 @@ impl<T> Signal<T> {
     /// Mutate in place; always notifies, even if nothing changed.
     #[inline]
     pub fn update(&self, f: impl FnOnce(&mut T)) {
-        if !self.is_alive() {
+        if !settle(self.header(), self.gen) {
             return;
         }
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         let sb = unsafe { &*self.ptr };
         {
             let _guard = BorrowMutGuard::new(&sb.header.borrow);
+            // SAFETY: alive, and the guard keeps other borrows out.
             f(unsafe { &mut *sb.value.get() });
         }
         self.notify_all();
@@ -323,10 +303,12 @@ impl<T> Signal<T> {
             std::panic::Location::caller(),
             f,
         );
-        if !self.is_alive() {
+        if !settle(self.header(), self.gen) {
             return Effect::from_raw_key(NONE_KEY);
         }
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         let sb = unsafe { &*self.ptr };
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         let rt = unsafe { &*sb.header.rt };
         Effect::from_raw_key(rt.on_change_in_comp(&sb.header, scope.key, f))
     }
@@ -343,10 +325,12 @@ impl<T> Signal<T> {
             std::panic::Location::caller(),
             f,
         );
-        if !self.is_alive() {
+        if !settle(self.header(), self.gen) {
             return;
         }
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         let sb = unsafe { &*self.ptr };
+        // SAFETY: signal boxes are never deallocated while the runtime lives.
         let rt = unsafe { &*sb.header.rt };
         let _ = rt.on_change_in_comp(&sb.header, scope.key, f);
     }
@@ -354,15 +338,18 @@ impl<T> Signal<T> {
 
 impl<T: Clone> Signal<T> {
     /// Current value. Inside an [`Effect`](crate::Effect) this subscribes the effect.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     pub fn get(&self) -> T {
         let sb = self.live();
         self.subscribe_current();
         let b = sb.header.borrow.get();
         if (b & (BORROW_PLAIN_BIT | BORROW_MUT_BIT)) == BORROW_PLAIN_BIT {
+            // SAFETY: the signal is alive, and cloning a plain scalar runs no user code
+            // that could write to it.
             return unsafe { (&*sb.value.get()).clone() };
         }
         let _guard = BorrowGuard::new(&sb.header.borrow);
+        // SAFETY: the signal is alive, and the guard keeps writers out.
         unsafe { (&*sb.value.get()).clone() }
     }
 
@@ -372,9 +359,12 @@ impl<T: Clone> Signal<T> {
         let sb = self.live();
         let b = sb.header.borrow.get();
         if (b & (BORROW_PLAIN_BIT | BORROW_MUT_BIT)) == BORROW_PLAIN_BIT {
+            // SAFETY: the signal is alive, and cloning a plain scalar runs no user code
+            // that could write to it.
             return unsafe { (&*sb.value.get()).clone() };
         }
         let _guard = BorrowGuard::new(&sb.header.borrow);
+        // SAFETY: the signal is alive, and the guard keeps writers out.
         unsafe { (&*sb.value.get()).clone() }
     }
 }
@@ -387,25 +377,42 @@ impl<T: PartialEq> Signal<T> {
     /// a custom `eq` must not touch this same signal.
     #[inline]
     pub fn set(&self, v: T) {
-        if !self.is_alive() {
-            return;
+        if settle(self.header(), self.gen) && self.replace(v) {
+            self.notify_all();
         }
-        let sb = unsafe { &*self.ptr };
-        if sb.header.borrow.get() == BORROW_PLAIN_BIT {
-            let val = unsafe { &mut *sb.value.get() };
+    }
+
+    /// Store the new value of a computed and mark its readers.
+    #[inline]
+    pub(crate) fn store(&self, v: T) {
+        if self.replace(v) {
+            #[cfg(feature = "lens")]
+            crate::lens::signal_set(self.ptr as usize);
+            let header = self.header();
+            // SAFETY: a signal box never outlives its runtime.
+            unsafe { &*header.rt }.mark(header);
+        }
+    }
+
+    /// Write `v` if it differs. The signal must be alive.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn replace(&self, v: T) -> bool {
+        // SAFETY: boxes are never deallocated while the runtime lives, and the
+        // caller checked that the value is there. A plain scalar runs no user
+        // code; otherwise the guard keeps other borrows out.
+        unsafe {
+            let sb = &*self.ptr;
+            let _guard;
+            if sb.header.borrow.get() != BORROW_PLAIN_BIT {
+                _guard = BorrowMutGuard::new(&sb.header.borrow);
+            }
+            let val = &mut *sb.value.get();
             if *val == v {
-                return;
+                return false;
             }
             *val = v;
-        } else {
-            let _guard = BorrowMutGuard::new(&sb.header.borrow);
-            let val = unsafe { &mut *sb.value.get() };
-            if *val == v {
-                return;
-            }
-            *val = v;
+            true
         }
-        self.notify_all();
     }
 }
 
@@ -431,6 +438,7 @@ pub(crate) fn signal_with_owner<T: 'static>(initial: T, owner: Option<ScopeKey>)
         )
     });
     let ptr = header as *mut SignalBox<T>;
+    // SAFETY: the box was just allocated for `T`, and nobody has a handle yet.
     unsafe { (std::ptr::addr_of!((*ptr).value) as *mut T).write(initial) };
     #[cfg(feature = "lens")]
     crate::lens::signal_created(ptr as usize, std::panic::Location::caller());

@@ -136,6 +136,8 @@ fn a_computed_that_drops_its_own_scope_keeps_a_borrowed_value() {
             Loud(n, d.clone())
         })
     });
+    // A computed runs only for a reader.
+    let _reader = effect(move || c.with(|_| ()));
     let before = drops.get();
     c.with_untracked(|v| {
         trigger.set(2);

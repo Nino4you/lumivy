@@ -120,7 +120,8 @@ fn hydrated_resource_preserves_server_tag_and_consumes_client_payload() {
 #[test]
 fn ssr_data_large_payload_roundtrip_with_unicode_and_escapes() {
     let data = SsrData::new();
-    for i in 0..200 {
+    let n = if cfg!(miri) { 30 } else { 200 };
+    for i in 0..n {
         let key = format!("k_{i:03}_café");
         let val = format!(
             "payload-{i}: \"quotes\" & <tag> \\ backslash \n newline \t tab 𝄞 ümlaut {}",
@@ -133,14 +134,14 @@ fn ssr_data_large_payload_roundtrip_with_unicode_and_escapes() {
     assert!(tag.starts_with(&prefix));
     assert!(tag.ends_with("</script>"));
     let json = &tag[prefix.len()..tag.len() - "</script>".len()];
-    assert!(json.len() > 20_000);
+    assert!(json.len() > n * 100);
     assert!(!json.contains('<'));
     assert!(!json.contains('>'));
     assert!(!json.contains('&'));
 
     let parsed = SsrData::from_json(json).expect("large valid JSON");
-    assert_eq!(parsed.len(), 200);
-    for i in 0..200 {
+    assert_eq!(parsed.len(), n);
+    for i in 0..n {
         let key = format!("k_{i:03}_café");
         let expected = format!(
             "payload-{i}: \"quotes\" & <tag> \\ backslash \n newline \t tab 𝄞 ümlaut {}",

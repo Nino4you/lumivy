@@ -347,11 +347,11 @@ pub(crate) fn signal_set(addr: usize) {
 }
 
 /// Wrap an effect or computed body so each run is recorded while tracing.
-pub(crate) fn wrap_run<F: FnMut()>(
+pub(crate) fn wrap_run<R>(
     kind: RunKind,
     at: &'static Location<'static>,
-    mut f: F,
-) -> impl FnMut() {
+    mut f: impl FnMut() -> R,
+) -> impl FnMut() -> R {
     let (kind, origin) = match BINDING.with(Cell::get) {
         Some(o) if kind == RunKind::Effect => (RunKind::Binding, o),
         _ => (kind, Origin::from(at)),

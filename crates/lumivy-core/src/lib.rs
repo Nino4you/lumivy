@@ -22,6 +22,8 @@
 //! assert_eq!(seen.get(), "41");
 //! ```
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 mod computed;
 mod effect;
 #[cfg(feature = "lens")]
@@ -77,6 +79,7 @@ pub(crate) use runtime::CompKey;
 pub struct __WasmLocal<T>(std::cell::UnsafeCell<T>);
 
 #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+// SAFETY: without atomics there is only one thread.
 unsafe impl<T> Sync for __WasmLocal<T> {}
 
 #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
@@ -88,12 +91,16 @@ impl<T> __WasmLocal<T> {
 
     #[inline]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        // SAFETY: there is only one thread, and the value is only changed through
+        // cells.
         f(unsafe { &*self.0.get() })
     }
 
     #[inline]
     #[allow(clippy::result_unit_err)]
     pub fn try_with<R>(&self, f: impl FnOnce(&T) -> R) -> Result<R, ()> {
+        // SAFETY: there is only one thread, and the value is only changed through
+        // cells.
         Ok(f(unsafe { &*self.0.get() }))
     }
 }
@@ -227,6 +234,7 @@ impl<T> __FastCell<T> {
     ))]
     #[inline(always)]
     pub fn borrow(&self) -> __FastRef<'_, T> {
+        // SAFETY: one thread, and no borrow is held across user code.
         __FastRef(unsafe { &*self.inner.get() })
     }
 
@@ -247,6 +255,7 @@ impl<T> __FastCell<T> {
     ))]
     #[inline(always)]
     pub fn borrow_mut(&self) -> __FastRefMut<'_, T> {
+        // SAFETY: one thread, and no borrow is held across user code.
         __FastRefMut(unsafe { &mut *self.inner.get() })
     }
 

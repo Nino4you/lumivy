@@ -27,19 +27,32 @@ jobs:
 
   miri:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Miri runs one test at a time, so each crate gets its own runner.
+        include:
+          - crate: lumivy-core
+          # Some tests read files, and some end with live signals on purpose.
+          - crate: lumivy-view
+            args: --lib --tests
+            flags: -Zmiri-disable-isolation -Zmiri-ignore-leaks
+          - crate: lumivy-web
+            args: --lib --tests
+            flags: -Zmiri-disable-isolation -Zmiri-ignore-leaks
+          - crate: lumivy-router
+            args: --lib --tests
+            flags: -Zmiri-disable-isolation -Zmiri-ignore-leaks
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust nightly (Miri)
         uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri, rust-src
-      - name: Miri (lumivy-core)
-        run: cargo +nightly miri test --locked -p lumivy-core
-      - name: Miri (view, web on the native DOM, router)
+      - name: Miri (${{ matrix.crate }})
         env:
-          # Some tests read files, and some end with live signals on purpose.
-          MIRIFLAGS: -Zmiri-disable-isolation -Zmiri-ignore-leaks
-        run: cargo +nightly miri test --locked -p lumivy-view -p lumivy-web -p lumivy-router --lib --tests
+          MIRIFLAGS: ${{ matrix.flags }}
+        run: cargo +nightly miri test --locked -p ${{ matrix.crate }} ${{ matrix.args }}
 
   semver:
     runs-on: ubuntu-latest

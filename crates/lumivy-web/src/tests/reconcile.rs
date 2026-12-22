@@ -237,7 +237,8 @@ fn dynamic_view_portal_node_ref_and_on_mount_work() {
 
 #[test]
 fn keyed_list_swap_uses_minimal_dom_moves() {
-    let items = signal((0u64..1000).collect::<Vec<_>>());
+    let n = if cfg!(miri) { 100 } else { 1000 };
+    let items = signal((0..n as u64).collect::<Vec<_>>());
     let v = for_each(items, |&id| id, |id| view! { <li>{id.to_string()}</li> });
 
     let (dom, root) = MockDom::new();
@@ -246,14 +247,14 @@ fn keyed_list_swap_uses_minimal_dom_moves() {
     dom.append_to_root(&root, mounted);
 
     let before_ids = dom.child_ids(&root);
-    assert_eq!(before_ids.len(), 1000);
+    assert_eq!(before_ids.len(), n);
 
     dom.state.borrow_mut().ops.inserts = 0;
-    items.update(|vec| vec.swap(1, 998));
+    items.update(|vec| vec.swap(1, n - 2));
 
     assert_eq!(dom.state.borrow().ops.inserts, 2);
     let mut expected_ids = before_ids;
-    expected_ids.swap(1, 998);
+    expected_ids.swap(1, n - 2);
     assert_eq!(dom.child_ids(&root), expected_ids);
 
     // Adjacent 2-element swap uses 1 move.

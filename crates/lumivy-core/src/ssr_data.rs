@@ -503,12 +503,14 @@ fn find_json_escape(bytes: &[u8]) -> usize {
     #[cfg(target_arch = "x86_64")]
     {
         if bytes.len() >= 16 {
+            // SAFETY: x86_64 always has SSE2.
             return unsafe { find_json_escape_sse2(bytes) };
         }
     }
     let mut i = 0;
     let len = bytes.len();
     while i < len {
+        // SAFETY: `i` is below the length.
         if JSON_ESC_LUT[unsafe { *bytes.get_unchecked(i) } as usize] != 0 {
             return i;
         }
@@ -570,12 +572,14 @@ fn find_json_str_delim(bytes: &[u8]) -> usize {
     #[cfg(target_arch = "x86_64")]
     {
         if bytes.len() >= 16 {
+            // SAFETY: x86_64 always has SSE2.
             return unsafe { find_json_str_delim_sse2(bytes) };
         }
     }
     let mut i = 0;
     let len = bytes.len();
     while i < len {
+        // SAFETY: `i` is below the length.
         if JSON_STR_DELIM_LUT[unsafe { *bytes.get_unchecked(i) } as usize] != 0 {
             return i;
         }
@@ -737,6 +741,7 @@ impl<'a> JsonParser<'a> {
     #[inline(always)]
     fn skip_ws(&mut self) {
         while self.pos < self.bytes.len() {
+            // SAFETY: `pos` is below the length.
             let b = unsafe { *self.bytes.get_unchecked(self.pos) };
             if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
                 self.pos += 1;
@@ -753,6 +758,7 @@ impl<'a> JsonParser<'a> {
 
     #[inline(always)]
     fn expect_byte(&mut self, expected: u8) -> Result<(), String> {
+        // SAFETY: the index is checked first.
         if self.pos < self.bytes.len() && unsafe { *self.bytes.get_unchecked(self.pos) } == expected
         {
             self.pos += 1;
@@ -799,6 +805,7 @@ impl<'a> JsonParser<'a> {
             let (vs, vl) = self.parse_raw_value_into(&mut store.buf)?;
             store.insert_spans(ks, kl, vs, vl);
             if self.pos < self.bytes.len() {
+                // SAFETY: `pos` is below the length.
                 let b = unsafe { *self.bytes.get_unchecked(self.pos) };
                 if b == b',' {
                     self.pos += 1;
@@ -930,6 +937,7 @@ impl<'a> JsonParser<'a> {
         let start = self.pos;
         let run = find_json_str_delim(&self.bytes[start..]);
         let end = start + run;
+        // SAFETY: the index is checked first.
         if end < self.bytes.len() && unsafe { *self.bytes.get_unchecked(end) } == b'"' {
             self.pos = end + 1;
             out.push_str(&self.input[start..end]);

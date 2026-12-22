@@ -1,4 +1,4 @@
-use crate::runtime::{unpack_key, CompKey, ScopeKey, NONE_KEY, RT};
+use crate::runtime::{FirstRun, ScopeKey, NONE_KEY, RT};
 use crate::scope::{untrack, Scope};
 use crate::signal::{signal_with_owner, Signal};
 
@@ -19,11 +19,14 @@ impl<T> Drop for EvalPin<T> {
     }
 }
 
-/// A lazily-recomputed derived value. `Copy` handle; recomputes when a
-/// dependency changes, then notifies its own readers only if the value changed.
+/// A derived value. `Copy` handle. After a dependency changed it recomputes
+/// when it is read, at most once, and never sees other computeds half-updated.
+/// Its readers run again only if the value changed. Without readers it does
+/// not run, so keep side effects in an [`Effect`](crate::Effect).
+///
+/// After its owner is disposed it keeps the last computed value.
 pub struct Computed<T> {
     inner: Signal<T>,
-    _comp: CompKey,
 }
 
 impl<T> Copy for Computed<T> {}
@@ -48,71 +51,42 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
     }
 
     #[cfg_attr(feature = "lens", track_caller)]
-    fn create_with_owner(
-        explicit_owner: Option<ScopeKey>,
-        mut f: impl FnMut() -> T + 'static,
-    ) -> Self {
+    fn create_with_owner(explicit_owner: Option<ScopeKey>, f: impl FnMut() -> T + 'static) -> Self {
         #[cfg(target_arch = "wasm32")]
         {
             crate::runtime::enable_run_scope_dispose_hook();
             crate::runtime::enable_comp_disposed_hook();
         }
-        let owner = RT.with(|rt| explicit_owner.or_else(|| rt.resolve_owner_scope()));
-        let initial = untrack(&mut f);
-        let signal_owner = owner.map_or(NONE_KEY, |sc| RT.with(|rt| rt.resolve_signal_owner(sc)));
-        let inner = signal_with_owner(initial, Some(signal_owner));
-        #[cfg(feature = "lens")]
-        let at = std::panic::Location::caller();
-        // One body per branch: each branch moves `f` into its own closure.
-        #[cfg(feature = "lens")]
-        macro_rules! body {
-            () => {
-                crate::lens::wrap_run(crate::lens::RunKind::Computed, at, move || {
-                    let _pin = EvalPin::new(inner);
-                    let value = f();
-                    if !inner.is_detached() {
-                        inner.set(value);
-                    }
-                })
-            };
-        }
         #[cfg(not(feature = "lens"))]
-        macro_rules! body {
-            () => {
-                move || {
-                    let _pin = EvalPin::new(inner);
-                    let value = f();
-                    if !inner.is_detached() {
-                        inner.set(value);
-                    }
-                }
+        let mut f = f;
+        #[cfg(feature = "lens")]
+        let mut f = crate::lens::wrap_run(
+            crate::lens::RunKind::Computed,
+            std::panic::Location::caller(),
+            f,
+        );
+        RT.with(|rt| {
+            let owner = explicit_owner.or_else(|| rt.resolve_owner_scope());
+            let Some(key) = rt.alloc_computed(owner) else {
+                // The owner is gone: a plain value.
+                return Self {
+                    inner: signal_with_owner(untrack(f), Some(NONE_KEY)),
+                };
             };
-        }
-        let comp = RT.with(|rt| {
-            if let Some(sc_key) = owner {
-                if !rt.is_scope_alive(sc_key) {
-                    return NONE_KEY;
+            let run = FirstRun::new(rt, key);
+            let initial = f();
+            let signal_owner = owner.map_or(NONE_KEY, |sc| rt.resolve_signal_owner(sc));
+            let inner = signal_with_owner(initial, Some(signal_owner));
+            rt.set_computed_body(key, inner.header(), move || {
+                let _pin = EvalPin::new(inner);
+                let value = f();
+                if !inner.is_detached() {
+                    inner.store(value);
                 }
-                let key = rt.alloc_comp(body!(), true, true, sc_key);
-                let (idx, gen) = unpack_key(sc_key);
-                let mut scopes = rt.scopes.borrow_mut();
-                if let Some(slot) = scopes.get_mut(idx) {
-                    if slot.gen == gen {
-                        slot.push_comp(key);
-                        drop(scopes);
-                        rt.run_comp(key);
-                        return key;
-                    }
-                }
-                drop(scopes);
-                rt.dispose_comp(key);
-                return NONE_KEY;
-            }
-            let key = rt.alloc_comp(body!(), true, false, NONE_KEY);
-            rt.run_comp(key);
-            key
-        });
-        Self { inner, _comp: comp }
+            });
+            run.finish();
+            Self { inner }
+        })
     }
 
     #[inline]
@@ -139,8 +113,8 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
     }
 
     /// The inner signal: bind a `Computed` wherever a `Signal<T>` is
-    /// expected. Writing through it bypasses the computed until its
-    /// next recomputation.
+    /// expected. A value written through it lasts until the next
+    /// recomputation.
     #[inline]
     pub fn as_signal(&self) -> Signal<T> {
         self.inner

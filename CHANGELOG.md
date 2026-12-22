@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Behavior change:** computeds recompute when they are read instead of right
+  after every change, at most once per change. They no longer see a mix of old
+  and new inputs, are up to date inside `batch`, and run once instead of twice
+  at creation. A computed that nobody reads does not run. See
+  `docs/migration.md`.
+- **Behavior change:** effects and computeds forget signals that their latest
+  run did not read.
 - **Behavior change:** signals created inside a `dyn_view`, `show` or
   `show_or` branch, a `for_each` / `keyed_list` row, an async region or a
   portal are freed when that branch or row is replaced. Afterwards writes to
@@ -73,6 +80,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stacked diamonds of computeds took exponential time: 60 nodes needed four
+  million runs, now at most 60.
+- Creating many effects on one signal took quadratic time. 2,000 effects now
+  take 0.1 ms instead of 2.5 ms, including their disposal.
+- A cleanup that wrote a signal while its thread ended could use the runtime
+  while it was being dropped.
 - A child effect could run before the parent that was about to dispose it and
   read outdated state, for example `opt.get().unwrap()` after `opt.set(None)`.
 - `Form::submit()` and `is_valid()` panicked after a branch with a field was
