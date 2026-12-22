@@ -13,7 +13,7 @@ fn main() {
 mod server {
     use lumivy::task::block_on;
     use lumivy::{
-        render_app, render_to_async_writer_with, with_ssr_scope, AsyncWrite, StreamOptions,
+        render_page, render_page_to_async_writer, with_ssr_scope, AsyncWrite, StreamOptions,
     };
     use lumivy_fullstack_app::app::{build_app, APP_CSS};
     use lumivy_fullstack_app::guestbook::server_fns;
@@ -34,11 +34,12 @@ mod server {
         ssr
     }
 
-    fn document_head() -> String {
+    /// Everything in front of the app. `head` holds the tags set by the views.
+    fn document_head(head: &str) -> String {
         format!(
             "<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>Lumivy Fullstack SSR + Hydration</title>\
+         {head}\
          <style>{APP_CSS}</style></head><body><div id=\"app\">"
         )
     }
@@ -54,10 +55,11 @@ mod server {
 
     /// `/islands`: static HTML plus island markers, no SSR data.
     fn islands_document() -> String {
-        let body = render_app(islands_page);
+        let page = render_page(islands_page);
         format!(
-            "{}{body}{}",
-            document_head(),
+            "{}{}{}",
+            document_head(&page.head),
+            page.body,
             document_tail(&lumivy::SsrData::new())
         )
     }
@@ -67,11 +69,16 @@ mod server {
             return islands_document();
         }
         let ssr = ssr_data();
-        let body_html = render_app(|| {
+        let page = render_page(|| {
             lumivy::provide_ssr_data(ssr.clone());
             build_app(path, true).0
         });
-        format!("{}{body_html}{}", document_head(), document_tail(&ssr))
+        format!(
+            "{}{}{}",
+            document_head(&page.head),
+            page.body,
+            document_tail(&ssr)
+        )
     }
 
     /// Blocking socket writes behind the dependency-free `AsyncWrite` trait.
@@ -100,9 +107,7 @@ mod server {
     fn stream_document(mut stream: TcpStream, path: &str) {
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
                 Cache-Control: no-store\r\nConnection: close\r\n\r\n";
-        if stream.write_all(head.as_bytes()).is_err()
-            || stream.write_all(document_head().as_bytes()).is_err()
-        {
+        if stream.write_all(head.as_bytes()).is_err() {
             return;
         }
         let ssr = ssr_data();
@@ -110,10 +115,11 @@ mod server {
             lumivy::provide_ssr_data(ssr.clone());
             let view = build_app(path, true).0;
             let mut writer = SocketWriter(&mut stream);
-            block_on(render_to_async_writer_with(
+            block_on(render_page_to_async_writer(
                 &view,
                 &mut writer,
                 StreamOptions::with_client_swap(),
+                document_head,
             ))
             .is_ok()
         });

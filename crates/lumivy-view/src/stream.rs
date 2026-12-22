@@ -408,8 +408,54 @@ pub async fn render_to_async_writer_with<W: AsyncWrite + Unpin + ?Sized>(
     writer: &mut W,
     options: StreamOptions,
 ) -> Result<(), W::Error> {
-    let (shell, mut pending) = render_streaming_shell(view);
+    let (shell, pending) = render_streaming_shell(view);
     write_chunk(writer, shell.as_bytes()).await?;
+    stream_pending(pending, writer, options).await
+}
+
+/// Stream a whole page: like [`render_to_async_writer_with`], but `open`
+/// first receives the [`head`](crate::head) tags the shell set and returns
+/// everything in front of the shell, from the doctype to the app container.
+/// Write what follows the app container yourself afterwards.
+///
+/// Boundaries that resolve later cannot change the head that was already
+/// sent. Their tags apply when the browser builds or hydrates them.
+///
+/// ```rust
+/// use lumivy_core::{task::block_on, with_ssr_scope};
+/// use lumivy_view::{head, render_page_to_async_writer, view, StreamOptions};
+///
+/// let mut out = Vec::new();
+/// with_ssr_scope(|| {
+///     head::title("Shop");
+///     let page = view! { <h1>"Shop"</h1> };
+///     let open = |head: &str| format!("<!DOCTYPE html><html><head>{head}</head><body>");
+///     let options = StreamOptions::with_client_swap();
+///     block_on(render_page_to_async_writer(&page, &mut out, options, open)).unwrap();
+/// });
+/// out.extend_from_slice(b"</body></html>");
+/// assert!(String::from_utf8(out).unwrap().contains(">Shop</title></head><body><h1>"));
+/// ```
+pub async fn render_page_to_async_writer<W: AsyncWrite + Unpin + ?Sized>(
+    view: &View,
+    writer: &mut W,
+    options: StreamOptions,
+    open: impl FnOnce(&str) -> String,
+) -> Result<(), W::Error> {
+    // Branches set their tags while they render, so the shell comes first.
+    let (shell, pending) = render_streaming_shell(view);
+    let mut page = open(&crate::head::to_html());
+    page.push_str(&shell);
+    write_chunk(writer, page.as_bytes()).await?;
+    stream_pending(pending, writer, options).await
+}
+
+/// Write each boundary as a chunk when its future is ready.
+async fn stream_pending<W: AsyncWrite + Unpin + ?Sized>(
+    mut pending: Vec<Pending>,
+    writer: &mut W,
+    options: StreamOptions,
+) -> Result<(), W::Error> {
     let mut swap_written = false;
     let script = match options.nonce.as_str() {
         "" => "<script>".to_string(),

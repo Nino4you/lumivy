@@ -228,6 +228,21 @@ pub(crate) fn resolved_owner_scope() -> Option<Scope> {
         .flatten()
 }
 
+/// The scope that owns what is created right now, for cleanups of library code.
+#[doc(hidden)]
+pub fn __owner_scope() -> Option<Scope> {
+    resolved_owner_scope()
+}
+
+/// The root scope of the running [`with_ssr_scope`], if any.
+#[doc(hidden)]
+pub fn __ssr_scope() -> Option<Scope> {
+    RT.try_with(|rt| rt.ssr_scope.get())
+        .ok()
+        .filter(|&key| key != NONE_KEY)
+        .map(|key| Scope { key })
+}
+
 /// Provide a typed context value in the currently active [`Scope`]. Inside an
 /// effect or computed without an active scope, the value lasts until the next
 /// run and is visible to everything created in this run.

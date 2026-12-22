@@ -53,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `lumivy::head`: set the page title, meta and link tags from any view, with
+  text, signals or closures. Pages override the defaults of the root component
+  and give them back when they close. `render_page` returns the tags for SSR,
+  `render_page_to_async_writer` for streaming, and hydration takes over the
+  tags of the server. See `docs/head.md`.
 - `Signal::is_alive()` tells whether a signal was freed, for example after an
   `.await`.
 - `nav_link_prefix` stays active below its target, `query_all` returns repeated

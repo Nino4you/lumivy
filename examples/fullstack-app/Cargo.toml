@@ -14,8 +14,8 @@ description = "Fullstack SSR + Hydration multi-page showcase app for Lumivy."
 server = { bin = "lumivy-fullstack-app", args = ["--port", "{port}", "--dist", "{dist}"] }
 
 [package.metadata.lumivy.budget]
-wasm-gzip = 189000
-initial-gzip = 205000
+wasm-gzip = 192000
+initial-gzip = 208000
 chunk-gzip = 3000
 
 [lib]
