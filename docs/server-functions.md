@@ -34,10 +34,59 @@ fn main() {
 
 Rules:
 
-- The return type is `Result<T, ServerFnError>`.
-- Arguments and `T` implement [`Transfer`](#data-transfer).
+- The return type is `Result<T, E>`. Use `ServerFnError` for plain messages or
+  [your own error type](#your-own-error-type).
+- Arguments, `T` and `E` implement [`Transfer`](#data-transfer).
 - One `server_fn!` block holds one function. Doc comments and `pub` are kept.
 - Use the macro at module level, not inside a function body.
+
+## Your own error type
+
+`E` can be any type that implements `Transfer` and `From<ServerFnError>`. The
+browser gets the same variant the server returned. The `From` impl turns
+failures of the call itself, such as a lost connection, into your type:
+
+```rust
+use lumivy::server::ServerFnError;
+use lumivy::{server_fn, transfer};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RenameError {
+    NotFound,
+    TooLong { max: u32 },
+    Call(String),
+}
+transfer!(enum RenameError { NotFound, TooLong { max }, Call(message) });
+
+impl From<ServerFnError> for RenameError {
+    fn from(e: ServerFnError) -> Self {
+        Self::Call(e.message)
+    }
+}
+
+server_fn! {
+    pub async fn rename(id: u32, title: String) -> Result<(), RenameError> {
+        if id != 1 {
+            return Err(RenameError::NotFound);
+        }
+        if title.chars().count() > 40 {
+            return Err(RenameError::TooLong { max: 40 });
+        }
+        Ok(())
+    }
+}
+
+fn main() {
+    let result = lumivy::task::block_on(rename(2, "Notes".into()));
+    assert_eq!(result, Err(RenameError::NotFound));
+}
+```
+
+`ServerFnError::kind()` says what went wrong: `Network`, `Status(502)` for a
+reply that did not come from a server function, `InvalidArguments`,
+`InvalidReply`, or `Server` for an error from the body. Only the message
+travels, so `InvalidArguments` is visible in the `From` impl on the server, and
+a plain `ServerFnError` from the server always arrives as `Server`.
 
 ## Wiring the server
 
@@ -81,8 +130,8 @@ During SSR the same `list_entries()` runs on the server, and its result is
 streamed with the page. The browser hydrates it without a second request
 (see [streaming](streaming.md#hydrating-streamed-content)).
 
-Network failures and non-JSON replies become `ServerFnError` with the HTTP
-status in the message.
+Network failures and non-JSON replies become a `ServerFnError`. Its `kind()`
+tells them apart, see [your own error type](#your-own-error-type).
 
 ## Data transfer
 
@@ -113,6 +162,24 @@ transfer!(enum Level { Low, High });
 let e = Entry { id: 1, name: "Ada".into(), note: None };
 assert_eq!(Entry::from_transfer(&e.to_transfer()), Some(e));
 assert_eq!(Level::from_transfer("\"High\""), Some(Level::High));
+```
+
+Enum variants can carry one value or named fields. Name the value in the
+macro:
+
+```rust
+use lumivy::{transfer, Transfer};
+
+enum Shape {
+    Empty,
+    Circle(f64),
+    Rect { w: f64, h: f64 },
+}
+transfer!(enum Shape { Empty, Circle(radius), Rect { w, h } });
+
+assert_eq!(Shape::Empty.to_transfer(), r#""Empty""#);
+assert_eq!(Shape::Circle(1.5).to_transfer(), r#"{"Circle":1.5}"#);
+assert_eq!(Shape::Rect { w: 1.0, h: 2.0 }.to_transfer(), r#"{"Rect":{"w":1,"h":2}}"#);
 ```
 
 Unknown keys are skipped and missing `Option` fields read as `None`, so a

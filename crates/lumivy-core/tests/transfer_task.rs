@@ -225,3 +225,55 @@ fn batch_returns_the_result() {
     });
     assert_eq!((old, n.get_untracked()), (1, 2));
 }
+
+#[derive(Clone, Debug, PartialEq)]
+enum Reply {
+    Empty,
+    Text(String),
+    Many(Vec<Reply>),
+    Limit { max: u32, hint: Option<String> },
+}
+transfer!(
+    enum Reply {
+        Empty,
+        Text(text),
+        Many(items),
+        Limit { max, hint },
+    }
+);
+
+#[test]
+fn enums_with_data_round_trip() {
+    let all = Reply::Many(vec![
+        Reply::Empty,
+        Reply::Text("a \"b\" <c>".into()),
+        Reply::Limit { max: 3, hint: None },
+        Reply::Limit {
+            max: 4,
+            hint: Some("x".into()),
+        },
+    ]);
+    let json = all.to_transfer();
+    assert!(json.starts_with(r#"{"Many":["Empty",{"Text":"#), "{json}");
+    assert_eq!(Reply::from_transfer(&json), Some(all));
+    assert_eq!(
+        Reply::from_transfer(r#"{"Limit":{"max":1,"new":[1]}}"#),
+        Some(Reply::Limit { max: 1, hint: None })
+    );
+}
+
+#[test]
+fn enums_with_data_reject_the_wrong_shape() {
+    for bad in [
+        r#""Text""#,
+        r#"{"Empty":null}"#,
+        r#"{"Text":5}"#,
+        r#"{"Limit":{"hint":"x"}}"#,
+        r#"{"Nope":1}"#,
+        "{}",
+        "5",
+        "",
+    ] {
+        assert_eq!(Reply::from_transfer(bad), None, "{bad}");
+    }
+}
