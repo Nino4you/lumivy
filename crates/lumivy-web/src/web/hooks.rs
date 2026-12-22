@@ -170,7 +170,16 @@ pub(super) fn async_hydrate() -> Option<AsyncHydrateFn> {
     ASYNC_HYDRATE.with(Cell::get)
 }
 
+/// Let `lumivy_view::head` write to the document.
+#[inline]
+pub fn enable_head() {
+    lumivy_view::head::__set_sink(super::head::set);
+}
+
 pub(crate) fn install_all() {
+    enable_head();
+    // The view may have been built before this call.
+    lumivy_view::head::__sync();
     enable_element();
     enable_tpl_class();
     enable_keyed_list();

@@ -59,6 +59,12 @@ pub const DOCS: &[DocEntry] = &[
         group: "Guides",
     },
     DocEntry {
+        slug: "head",
+        title: "Title and meta tags",
+        file: "head.md",
+        group: "Guides",
+    },
+    DocEntry {
         slug: "server-functions",
         title: "Server functions",
         file: "server-functions.md",

@@ -26,6 +26,41 @@ pub use lumivy_core::{
 };
 pub use lumivy_i18n as i18n;
 #[cfg(not(target_arch = "wasm32"))]
+pub use lumivy_view::head;
+/// Page title, meta and link tags set from views. See `docs/head.md`.
+#[cfg(target_arch = "wasm32")]
+pub mod head {
+    use lumivy_view::{head, AttrValue};
+    use lumivy_web::__hooks::enable_head;
+
+    pub use head::to_html;
+
+    pub fn title(text: impl Into<AttrValue>) {
+        enable_head();
+        head::title(text);
+    }
+
+    pub fn meta(name: &str, content: impl Into<AttrValue>) {
+        enable_head();
+        head::meta(name, content);
+    }
+
+    pub fn property(property: &str, content: impl Into<AttrValue>) {
+        enable_head();
+        head::property(property, content);
+    }
+
+    pub fn link(rel: &str, href: impl Into<AttrValue>) {
+        enable_head();
+        head::link(rel, href);
+    }
+
+    pub fn link_with(rel: &str, href: impl Into<AttrValue>, attrs: &[(&'static str, &str)]) {
+        enable_head();
+        head::link_with(rel, href, attrs);
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
 pub use lumivy_router as router;
 #[cfg(target_arch = "wasm32")]
 pub mod router {
@@ -70,11 +105,12 @@ pub mod router {
 
 pub use lumivy_view::{
     bound_text, dyn_computed, dyn_text, each, html, interpolate, reactive, render_into_buf,
-    render_to_async_writer, render_to_async_writer_with, render_to_string, render_to_writer,
-    static_text, text, try_view, virtual_range, when, AsyncSuspenseView, AsyncWrite, AttrOutput,
-    AttrValue, DynamicText, DynamicView, Element, ElementBuilder, ErrorBoundaryOutput, Event,
-    EventSource, HydrateOn, Key, KeyedListView, NodeRef, ShowView, StreamOptions, TextPart, View,
-    ViewThunk, VirtualRange, HANDLER_TAG, ISLAND_TAG, STREAM_SWAP_JS,
+    render_page_to_async_writer, render_to_async_writer, render_to_async_writer_with,
+    render_to_string, render_to_writer, static_text, text, try_view, virtual_range, when,
+    AsyncSuspenseView, AsyncWrite, AttrOutput, AttrValue, DynamicText, DynamicView, Element,
+    ElementBuilder, ErrorBoundaryOutput, Event, EventSource, HydrateOn, Key, KeyedListView,
+    NodeRef, ShowView, StreamOptions, TextPart, View, ViewThunk, VirtualRange, HANDLER_TAG,
+    ISLAND_TAG, STREAM_SWAP_JS,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use lumivy_view::{
@@ -479,4 +515,41 @@ pub use lumivy_web::{hydrate, mount};
 /// ```
 pub fn render_app(build: impl FnOnce() -> View) -> String {
     with_ssr_scope(|| render_to_string(&build()))
+}
+
+/// A page rendered by [`render_page`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RenderedPage {
+    /// `<title>`, `<meta>` and `<link>` tags for the document's `<head>`.
+    pub head: String,
+    /// HTML of the view.
+    pub body: String,
+}
+
+/// Like [`render_app`], and also return the [`head`] tags the views set.
+///
+/// ```rust
+/// use lumivy::{head, render_page, view, View};
+/// fn app() -> View {
+///     head::title("Tea & Co");
+///     head::meta("description", "Loose leaf tea");
+///     view! { <h1>"Tea"</h1> }
+/// }
+/// let page = render_page(app);
+/// let html = format!(
+///     "<!DOCTYPE html><html><head><meta charset=\"utf-8\">{}</head><body>{}</body></html>",
+///     page.head, page.body,
+/// );
+/// assert!(html.contains(">Tea &amp; Co</title>"));
+/// ```
+pub fn render_page(build: impl FnOnce() -> View) -> RenderedPage {
+    with_ssr_scope(|| {
+        // Branches set their tags while they render, so the body comes first.
+        let body = render_to_string(&build());
+        RenderedPage {
+            head: head::to_html(),
+            body,
+        }
+    })
 }

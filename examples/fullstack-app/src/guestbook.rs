@@ -69,6 +69,7 @@ pub fn server_fns() -> lumivy::server::ServerFns {
 }
 
 pub fn guestbook_page() -> View {
+    lumivy::head::title("Gästebuch | Lumivy Fullstack");
     let entries = signal(Vec::<Entry>::new());
     let form = Form::new();
     let name = form.field(

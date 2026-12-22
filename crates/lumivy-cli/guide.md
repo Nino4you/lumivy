@@ -449,6 +449,31 @@ StreamOptions::with_client_swap())`. The data is any `Transfer` type and
 travels with the chunk. Keys must be unique per page. Without streaming
 the browser shows the fallback and runs the future itself.
 
+## head
+
+Set the page title and meta tags from a component or route page.
+
+```rust
+use lumivy::{head, render_page, view, View};
+
+fn app() -> View {
+    head::title("Tea shop");
+    head::meta("description", "Loose leaf tea");
+    head::link("canonical", "https://shop.example/");
+    view! { <h1>"Tea"</h1> }
+}
+
+let page = render_page(app);
+assert!(page.head.contains("Tea shop</title>"));
+assert_eq!(page.body, "<h1>Tea</h1>");
+```
+
+Values can be signals or closures. Set defaults in the root component; the
+latest view wins and gives the tag back when it closes. Put `page.head` into
+the document's `<head>` without another `<title>`. For streaming use
+`render_page_to_async_writer`. `head::property("og:title", ..)` sets
+Open Graph tags.
+
 ## layouts
 
 Share a layout between nested routes.

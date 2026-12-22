@@ -48,6 +48,9 @@ Tag shorthands live in `lumivy::html`: 110 functions, one per standard HTML elem
 
 ## Server-Side Rendering (SSR)
 
+`render_page(app)` also returns the title and meta tags the views set, see
+[head.md](head.md).
+
 - `render_to_string(&view) -> String` (pre-sizes buffer via `estimate_capacity`, escapes text/attrs, skips closing tags on void elements, merges `dyn_classes`/`dyn_styles`).
 - `<textarea>` rule: an attribute named `value` on a `<textarea>` renders as text content, preceded by one newline (`<textarea>\n` + escaped value + children + `</textarea>`), because the HTML parser drops exactly one leading newline. This makes `bind:value` on a textarea correct in SSR.
 - `render_to_writer(&view, &mut writer) -> std::io::Result<()>` (streaming writer, byte-identical output to `render_to_string`).

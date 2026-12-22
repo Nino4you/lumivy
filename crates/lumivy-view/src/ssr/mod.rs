@@ -577,6 +577,11 @@ fn render_into_sink<S: HtmlSink>(view: &View, out: &mut S) {
     render_into_sink_with(view, out, &mut None);
 }
 
+/// Append `text` escaped for element content and quoted attributes.
+pub(crate) fn escape_into(text: &str, out: &mut String) {
+    out.escape_str(text);
+}
+
 /// Append rendered HTML into a caller-owned reusable `String` buffer.
 pub fn render_into_buf(view: &View, out: &mut String) {
     out.reserve(estimate_capacity(view));
