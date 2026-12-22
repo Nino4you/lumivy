@@ -80,7 +80,15 @@ Passing `--release` selects `[profile.wasm-release]` when available and
 falls back to Cargo's release profile elsewhere. The CLI removes debug names
 and producer metadata at the wasm-bindgen step. With `wasm-opt` on `PATH`
 it also runs `wasm-opt -Oz` unless you pass `--no-opt`. See the
-[measured bundle sizes](perf-budget.md).
+[measured bundle sizes](perf-budget.md). Rust flags from `RUSTFLAGS` or
+`.cargo/config.toml` apply to debug and release builds alike.
+
+`lumivy build --release --hash` puts a content hash into the names of the
+main JS and WASM files, so you can serve them with a long cache lifetime and
+a deployment never mixes old and new files. `index.html` gets the new names.
+A server that renders its own HTML reads them from `assets.json`:
+`{"app.js":"app-1f0c….js","app_bg.wasm":"app_bg-93ab….wasm"}`. Assets you
+delete from the project also leave the output folder with the next build.
 
 `lumivy dev` uses Server-Sent Events (`/__lumivy_events` with `/__lumivy_version` polling fallback) for instant browser reload after rebuilds. When only CSS files changed, `dev` skips cargo, copies the assets and the page reloads its stylesheets without a full reload.
 

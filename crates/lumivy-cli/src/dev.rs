@@ -303,21 +303,58 @@ fn scan_mtimes(roots: &[PathBuf], output: &Path) -> Mtimes {
 }
 
 fn mime_type(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
-        "html" => "text/html; charset=utf-8",
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    match ext.to_ascii_lowercase().as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
         "js" | "mjs" => "application/javascript; charset=utf-8",
         "wasm" => "application/wasm",
         "css" => "text/css; charset=utf-8",
-        "json" => "application/json; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "webmanifest" => "application/manifest+json",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "xml" => "text/xml; charset=utf-8",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
 }
 
+/// Decodes `%XX`. `None` for text that is not UTF-8 or has a NUL.
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| s.get(i + 1..i + 3))
+            .flatten()
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(hex.unwrap_or(bytes[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).ok().filter(|s| !s.contains('\0'))
+}
+
 fn safe_rel_path(url_path: &str) -> Option<PathBuf> {
     let clean = url_path.split('?').next().unwrap_or(url_path);
-    let trimmed = clean.trim_start_matches('/');
+    let decoded = percent_decode(clean)?;
+    let trimmed = decoded.trim_start_matches('/');
     let mut rel = PathBuf::new();
     for comp in Path::new(trimmed).components() {
         match comp {
@@ -1024,6 +1061,15 @@ mod tests {
         assert!(injected.contains("/__lumivy_version"));
         assert!(safe_rel_path("/../secret").is_none());
         assert_eq!(safe_rel_path("/app.js"), Some(PathBuf::from("app.js")));
+        assert_eq!(
+            safe_rel_path("/my%20photo%C3%A4.JPG?x=%2F"),
+            Some(PathBuf::from("my photo\u{e4}.JPG"))
+        );
+        assert_eq!(safe_rel_path("/100%"), Some(PathBuf::from("100%")));
+        assert!(safe_rel_path("/%2e%2e/secret").is_none());
+        assert!(safe_rel_path("/a%00b").is_none());
+        assert_eq!(mime_type(Path::new("a.JPG")), "image/jpeg");
+        assert_eq!(mime_type(Path::new("a.woff2")), "font/woff2");
     }
 
     #[test]

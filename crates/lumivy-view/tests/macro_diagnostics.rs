@@ -1,4 +1,5 @@
 //! Compile-error diagnostics for `view!`: void elements and duplicates.
+#![cfg(not(miri))] // starts cargo, which Miri cannot
 
 use lumivy_view::{el, render_to_string, view};
 use std::fs;

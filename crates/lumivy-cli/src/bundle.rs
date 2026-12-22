@@ -157,43 +157,104 @@ pub(crate) struct Bundle {
 /// the chunk loader can grow.
 const SPLIT_LINK_ARGS: [&str; 2] = ["-Clink-arg=--emit-relocs", "-Clink-arg=--growable-table"];
 
-/// Rust flags for bundles, as `CARGO_ENCODED_RUSTFLAGS` (0x1f-separated, so
-/// paths with spaces survive). Release builds strip build and cargo paths
-/// from panic locations unless the caller already remaps paths. Split
-/// builds add [`SPLIT_LINK_ARGS`]. `None` keeps the caller's flags.
-fn bundle_rustflags(release: bool, split: bool) -> Option<String> {
-    let mut flags: Vec<String> = match std::env::var("CARGO_ENCODED_RUSTFLAGS") {
-        Ok(enc) => enc
-            .split('\x1f')
-            .filter(|f| !f.is_empty())
-            .map(String::from)
-            .collect(),
+/// Adds the Rust flags for bundles to `cmd`. Release builds strip build and
+/// cargo paths from panic locations unless the caller already remaps paths.
+/// Split builds add [`SPLIT_LINK_ARGS`].
+///
+/// Cargo reads only one source of flags. Flags from the environment are
+/// extended there (0x1f-separated, so paths with spaces survive). Otherwise
+/// `--config` adds to the list in `.cargo/config.toml` instead of hiding it.
+fn add_rustflags(cmd: &mut Command, release: bool, split: bool) {
+    let env = match std::env::var("CARGO_ENCODED_RUSTFLAGS") {
+        Ok(enc) => Some(enc.split('\x1f').map(String::from).collect::<Vec<_>>()),
         Err(_) => std::env::var("RUSTFLAGS")
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(String::from)
-            .collect(),
+            .ok()
+            .map(|f| f.split_whitespace().map(String::from).collect()),
     };
-    let mut changed = false;
-    if release && !flags.iter().any(|f| f.starts_with("--remap-path-prefix")) {
+    let configs = match env {
+        Some(_) => Vec::new(),
+        None => cargo_configs(),
+    };
+    let remaps = |text: &String| text.contains("--remap-path-prefix");
+    let mut flags = Vec::new();
+    if release && !env.iter().flatten().any(remaps) && !configs.iter().any(remaps) {
         if let Ok(cwd) = std::env::current_dir() {
             flags.push(format!("--remap-path-prefix={}=.", cwd.display()));
         }
-        let home = std::env::var("CARGO_HOME").or_else(|_| {
-            std::env::var("USERPROFILE")
-                .or_else(|_| std::env::var("HOME"))
-                .map(|h| format!("{h}/.cargo"))
-        });
-        if let Ok(home) = home {
-            flags.push(format!("--remap-path-prefix={home}=c"));
+        if let Some(home) = cargo_home() {
+            flags.push(format!("--remap-path-prefix={}=c", home.display()));
         }
-        changed = true;
     }
     if split {
         flags.extend(SPLIT_LINK_ARGS.iter().map(|f| f.to_string()));
-        changed = true;
     }
-    changed.then(|| flags.join("\x1f"))
+    if flags.is_empty() {
+        return;
+    }
+    match env {
+        Some(mut all) => {
+            all.retain(|f| !f.is_empty());
+            all.extend(flags);
+            cmd.env_remove("RUSTFLAGS");
+            cmd.env("CARGO_ENCODED_RUSTFLAGS", all.join("\x1f"));
+        }
+        None => {
+            let key = rustflags_key(&configs);
+            let list: Vec<String> = flags.iter().map(|f| toml_string(f)).collect();
+            cmd.arg("--config")
+                .arg(format!("{key}=[{}]", list.join(",")));
+        }
+    }
+}
+
+fn cargo_home() -> Option<PathBuf> {
+    std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|h| PathBuf::from(h).join(".cargo"))
+        })
+}
+
+/// Texts of the config files cargo reads: from the current folder upwards
+/// and in the cargo home.
+fn cargo_configs() -> Vec<String> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = cwd.ancestors().map(|d| d.join(".cargo")).collect();
+    dirs.extend(cargo_home());
+    dirs.iter()
+        .filter_map(|dir| {
+            let text = |name| fs::read_to_string(dir.join(name)).ok();
+            text("config").or_else(|| text("config.toml"))
+        })
+        .collect()
+}
+
+/// The list to extend. Cargo ignores `build.rustflags` once a matching
+/// `target` table has flags, so use that table only if a config does.
+fn rustflags_key(configs: &[String]) -> &'static str {
+    const TARGET: &str = "target.wasm32-unknown-unknown.rustflags";
+    let mut table = String::new();
+    for line in configs.iter().flat_map(|c| c.lines()) {
+        let line = line.trim();
+        if line.starts_with('[') {
+            table = line.to_string();
+        }
+        let wasm = |s: &str| s.contains("target") && s.contains("wasm");
+        let key = line.split('=').next().unwrap_or_default().trim();
+        if (key == "rustflags" && wasm(&table)) || (key.ends_with(".rustflags") && wasm(key)) {
+            return TARGET;
+        }
+    }
+    if std::env::var_os("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS").is_some() {
+        return TARGET;
+    }
+    "build.rustflags"
+}
+
+fn toml_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Runs `wasm-opt -Oz` on `path` in place and logs the saving.
@@ -206,6 +267,7 @@ fn wasm_opt(path: &Path) {
         .arg(path)
         .stdout(Stdio::null())
         .status();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
     if status.is_ok_and(|s| s.success()) {
         let after = fs::metadata(path).map(|m| m.len()).unwrap_or(before);
         let pct = if before > 0 && after <= before {
@@ -213,8 +275,11 @@ fn wasm_opt(path: &Path) {
         } else {
             0.0
         };
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
         eprintln!("[lumivy] wasm-opt -Oz {name}: {before} -> {after} bytes ({pct:.1}% saved)");
+    } else {
+        eprintln!(
+            "warning: wasm-opt failed on {name}, the file is NOT optimized. Update binaryen, or pass --no-opt to skip this step"
+        );
     }
 }
 
@@ -425,10 +490,7 @@ pub(crate) fn build_watched(
         "wasm32-unknown-unknown",
     ]);
 
-    if let Some(flags) = bundle_rustflags(opts.release, opts.split) {
-        cmd.env_remove("RUSTFLAGS");
-        cmd.env("CARGO_ENCODED_RUSTFLAGS", flags);
-    }
+    add_rustflags(&mut cmd, opts.release, opts.split);
     if opts.split {
         cmd.args(["--features", "lumivy/split"]);
     }
@@ -523,7 +585,8 @@ pub(crate) fn build_watched(
     }
     let bindgen_ms = bindgen_started.elapsed().as_millis();
 
-    let bg_wasm = dist_dir.join(format!("{pkg_name}_bg.wasm"));
+    let mut bg_wasm = dist_dir.join(format!("{pkg_name}_bg.wasm"));
+    let mut js_file = dist_dir.join(format!("{pkg_name}.js"));
     let chunk_dir = dist_dir.join(crate::size::CHUNK_DIR);
     if chunk_dir.exists() {
         fs::remove_dir_all(&chunk_dir)
@@ -578,9 +641,26 @@ pub(crate) fn build_watched(
         );
     }
 
+    let mut written = Vec::new();
+    let mut renamed = Vec::new();
+    if opts.hash {
+        renamed = hash_names(&dist_dir, &pkg_name)?;
+        let [(_, wasm), (_, js)] = &renamed[..] else {
+            unreachable!()
+        };
+        bg_wasm = dist_dir.join(wasm);
+        js_file = dist_dir.join(js);
+        written.extend([PathBuf::from(wasm), PathBuf::from(js)]);
+        written.push(PathBuf::from(ASSETS_JSON));
+    }
+
     let index_src = app_dir.join("index.html");
     if index_src.exists() {
-        let html = fs::read_to_string(&index_src).map_err(|e| format!("read index.html: {e}"))?;
+        let mut html =
+            fs::read_to_string(&index_src).map_err(|e| format!("read index.html: {e}"))?;
+        for (from, to) in &renamed {
+            html = html.replace(from, to);
+        }
         let final_html = if live_reload {
             inject_live_reload(&html)
         } else {
@@ -589,9 +669,16 @@ pub(crate) fn build_watched(
         fs::write(dist_dir.join("index.html"), final_html)
             .map_err(|e| format!("write dist index.html: {e}"))?;
     }
-    let copied = copy_static_assets(app_dir, &dist_dir)?;
-    if copied > 0 {
-        eprintln!("[lumivy] copied {copied} static asset(s)");
+    let assets = copy_static_assets(app_dir, &dist_dir)?;
+    if !assets.is_empty() {
+        eprintln!("[lumivy] copied {} static asset(s)", assets.len());
+    }
+    written.extend(assets);
+    let id = build_hash(resolved.to_string_lossy().as_bytes());
+    let record = target_dir.join(format!("lumivy-dist-{id}.txt"));
+    let gone = remove_stale(&record, &dist_dir, &written)?;
+    if gone > 0 {
+        eprintln!("[lumivy] removed {gone} old file(s) from the output folder");
     }
     eprintln!(
         "[lumivy] built in {} ms (cargo {cargo_ms} ms, wasm-bindgen {bindgen_ms} ms)",
@@ -599,7 +686,7 @@ pub(crate) fn build_watched(
     );
 
     Ok(Bundle {
-        js: dist_dir.join(format!("{pkg_name}.js")),
+        js: js_file,
         wasm: bg_wasm,
         dir: dist_dir,
         raw_wasm: wasm_in,
@@ -759,18 +846,61 @@ pub(crate) fn is_asset(path: &Path) -> bool {
         .is_some_and(|e| ASSET_EXTS.iter().any(|a| a.eq_ignore_ascii_case(e)))
 }
 
+/// Maps the plain names to the hashed ones, for servers that render the HTML.
+const ASSETS_JSON: &str = "assets.json";
+
+/// Renames the main WASM and JS files to `<name>-<hash>` and writes
+/// [`ASSETS_JSON`]. Returns `[(old, new)]`, the WASM file first. The JS hash
+/// covers the WASM name, so it changes with either file.
+fn hash_names(dist: &Path, pkg: &str) -> Result<Vec<(String, String)>, String> {
+    let err = |e| format!("hash file names: {e}");
+    let short = |bytes: &[u8]| build_hash(bytes)[..10].to_string();
+    let wasm = format!("{pkg}_bg.wasm");
+    let js = format!("{pkg}.js");
+    let hash = short(&fs::read(dist.join(&wasm)).map_err(err)?);
+    let wasm_new = format!("{pkg}_bg-{hash}.wasm");
+    let code = fs::read_to_string(dist.join(&js))
+        .map_err(err)?
+        .replace(&wasm, &wasm_new);
+    let js_new = format!("{pkg}-{}.js", short(code.as_bytes()));
+    fs::rename(dist.join(&wasm), dist.join(&wasm_new)).map_err(err)?;
+    fs::write(dist.join(&js_new), code).map_err(err)?;
+    fs::remove_file(dist.join(&js)).map_err(err)?;
+    let map = format!("{{\"{js}\":\"{js_new}\",\"{wasm}\":\"{wasm_new}\"}}\n");
+    fs::write(dist.join(ASSETS_JSON), map).map_err(err)?;
+    Ok(vec![(wasm, wasm_new), (js, js_new)])
+}
+
+/// Deletes files that the previous build put into `dist` and this one did
+/// not, then stores `written` in `record`. Files from elsewhere stay.
+fn remove_stale(record: &Path, dist: &Path, written: &[PathBuf]) -> Result<usize, String> {
+    let mut gone = 0;
+    for old in fs::read_to_string(record).unwrap_or_default().lines() {
+        let old = Path::new(old);
+        let inside = old
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if inside && !written.iter().any(|w| w == old) && fs::remove_file(dist.join(old)).is_ok() {
+            gone += 1;
+        }
+    }
+    let list: Vec<_> = written.iter().map(|p| p.to_string_lossy()).collect();
+    fs::write(record, list.join("\n")).map_err(|e| format!("write {}: {e}", record.display()))?;
+    Ok(gone)
+}
+
 /// Copies static assets into `dist`: every file in `public/` (keeping its
 /// folders) and asset files next to `index.html`, e.g. `style.css`.
-/// Returns how many files were copied.
-pub(crate) fn copy_static_assets(app_dir: &Path, dist_dir: &Path) -> Result<usize, String> {
-    let mut copied = 0;
+/// Returns the copied files, relative to `dist`.
+pub(crate) fn copy_static_assets(app_dir: &Path, dist_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut copied = Vec::new();
     if let Ok(entries) = fs::read_dir(app_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
             if entry.file_type().is_ok_and(|ty| ty.is_file()) && is_asset(&p) {
                 fs::copy(&p, dist_dir.join(entry.file_name()))
                     .map_err(|e| format!("copy {}: {e}", p.display()))?;
-                copied += 1;
+                copied.push(entry.file_name().into());
             }
         }
     }
@@ -796,7 +926,7 @@ pub(crate) fn copy_static_assets(app_dir: &Path, dist_dir: &Path) -> Result<usiz
             } else if ty.is_file() {
                 fs::copy(&p, dist_dir.join(rel))
                     .map_err(|e| format!("copy {}: {e}", p.display()))?;
-                copied += 1;
+                copied.push(rel.to_path_buf());
             }
         }
     }
@@ -885,7 +1015,7 @@ mod tests {
 
         #[cfg(unix)]
         std::os::unix::fs::symlink(app.join("public"), app.join("public/loop")).unwrap();
-        assert_eq!(copy_static_assets(&app, &dist).unwrap(), 5);
+        assert_eq!(copy_static_assets(&app, &dist).unwrap().len(), 5);
         assert_eq!(
             fs::read_to_string(dist.join("style.css")).unwrap(),
             "body{}"
@@ -897,6 +1027,63 @@ mod tests {
         assert!(!dist.join("Cargo.toml").exists());
         assert!(!dist.join("notes.md").exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn hashed_names_follow_the_content_and_old_files_go() {
+        let base = env::temp_dir().join(format!("lumivy_cli_hash_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let dist = base.join("dist");
+        fs::create_dir_all(dist.join("img")).unwrap();
+        let build = |wasm: &str| {
+            fs::write(dist.join("app_bg.wasm"), wasm).unwrap();
+            fs::write(dist.join("app.js"), "new URL('app_bg.wasm', u)").unwrap();
+            hash_names(&dist, "app").unwrap()
+        };
+        let a = build("one");
+        assert_eq!(a, build("one"));
+        let b = build("two");
+        assert!(a[0].1 != b[0].1 && a[1].1 != b[1].1);
+        let js = fs::read_to_string(dist.join(&b[1].1)).unwrap();
+        assert_eq!(js, format!("new URL('{}', u)", b[0].1));
+        assert!(!dist.join("app.js").exists() && !dist.join("app_bg.wasm").exists());
+        let map = fs::read_to_string(dist.join(ASSETS_JSON)).unwrap();
+        assert_eq!(extract_json_str(&map, "app.js"), Some(b[1].1.clone()));
+
+        let record = base.join("record.txt");
+        fs::write(dist.join("img/old.png"), "x").unwrap();
+        fs::write(dist.join("foreign.txt"), "x").unwrap();
+        fs::write(base.join("outside.txt"), "x").unwrap();
+        let first = [PathBuf::from("img/old.png"), PathBuf::from(&a[1].1)];
+        assert_eq!(remove_stale(&record, &dist, &first).unwrap(), 0);
+        let text = fs::read_to_string(&record).unwrap();
+        fs::write(&record, format!("{text}\n../outside.txt")).unwrap();
+        let gone = remove_stale(&record, &dist, &[PathBuf::from(&b[1].1)]).unwrap();
+        assert_eq!(gone, 2);
+        assert!(!dist.join("img/old.png").exists() && !dist.join(&a[1].1).exists());
+        assert!(dist.join("foreign.txt").exists() && base.join("outside.txt").exists());
+        assert!(dist.join(&b[1].1).exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rustflags_extend_the_list_cargo_reads() {
+        let key = |text: &str| rustflags_key(&[text.to_string()]);
+        const TARGET: &str = "target.wasm32-unknown-unknown.rustflags";
+        assert_eq!(key(""), "build.rustflags");
+        assert_eq!(key("[build]\nrustflags = ['--cfg=x']"), "build.rustflags");
+        assert_eq!(
+            key("[target.wasm32-unknown-unknown]\nrustflags = []"),
+            TARGET
+        );
+        assert_eq!(
+            key("[target.'cfg(target_family = \"wasm\")']\nrustflags = []"),
+            TARGET
+        );
+        assert_eq!(key("target.wasm32-unknown-unknown.rustflags = []"), TARGET);
+        let other = "[target.wasm32-unknown-unknown]\nrunner = 'x'\n[target.x86_64-pc-windows-msvc]\nrustflags = []";
+        assert_eq!(key(other), "build.rustflags");
+        assert_eq!(toml_string(r#"C:\a "b""#), r#""C:\\a \"b\"""#);
     }
 
     #[test]

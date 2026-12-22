@@ -7,8 +7,9 @@
 - **Reactive core fixes**: parent effects run before the effects they own, form fields leave the form with their branch, a panicking cleanup no longer skips the rest, `provide_context` works inside effects, and plain reads in list rows no longer subscribe the whole list.
 - **SSR and hydration fixes**: portals no longer force the nodes around them to be rebuilt, `<script>` / `<style>` text and leading line breaks in `<pre>` survive SSR, islands registered late still hydrate, and streams support a CSP nonce.
 - **Router fixes**: guards cover the start path and ignore extra slashes, modified clicks stay with the browser, query and hash survive back and forward, pages scroll and focus as visitors expect, and active links work below their target.
+- **Tooling fixes**: release builds keep `rustflags` from `.cargo/config.toml`, `lumivy build --hash` puts content hashes into file names, deleted assets leave the output folder, and the dev server knows common file types. Miri covers the view, web and router crates.
 
-## Done on main (unreleased, planned for 0.4)
+## Completed (0.4.0, 17 December 2026)
 
 - **Lumivy Lens**: see why the UI updated. Update contracts (`testing::mount`, `DomOps`, `assert_updates!`) check the DOM operations one interaction causes. The `lens` feature (off by default, zero cost without it) records which signals changed and which effects, computeds and bindings ran, each with its source line, down to the `view!` tag that built the element. In the browser an overlay highlights every changed element and counts the DOM updates since the last input (Alt+Shift+L). See [lens.md](lens.md).
 - **`lumivy dev`, phase 1**: build errors in a browser overlay, superseded builds stop and restart, build timings, settings in `[package.metadata.lumivy.dev]` (port, host, open, proxy, headers) and a fullstack mode that runs and restarts the app's SSR server.
@@ -17,10 +18,10 @@
 - **Bundle sizes and budgets**: `lumivy build` reports raw and gzip size per file and the initial load, `--breakdown` shows code bytes per crate and the largest functions, and budgets in `[package.metadata.lumivy.budget]` fail release builds that grow past them. CI checks the demo, Todo and fullstack apps. First step toward code splitting.
 - **`#[lazy]` functions**: `#[lumivy::lazy] fn f(args) -> T` becomes `async fn f(args) -> T`. `lumivy build --release --split` moves its body, the code only it uses, and address-taken functions/data that only the chunk uses into `chunks/<name>.wasm`, loaded once on first call; every other build calls it directly at no cost. See [code-splitting.md](code-splitting.md).
 - **Lazy routes**: `Routes::lazy_route(path, chunk, page, fallback)` loads a page from a split chunk; `lazy_view` renders directly when the future is ready and otherwise shows the fallback. `link` and `nav_link` add `data-lumivy-preload` to lazy routes and the browser loader fetches the chunk on hover, focus or when the link becomes visible. The fullstack example has a lazy `/report` route built with `--split`; the profile is measured and browser-tested. See [code-splitting.md](code-splitting.md) and [routing.md](routing.md).
-- **Miri and semver checks**: a separate CI job runs the `lumivy-core` tests under Miri with nightly Rust (fixing a scheduler pointer-provenance UB), and an informational CI job runs `cargo-semver-checks` for the public `lumivy` API against `v0.3.0`.
+- **Miri and semver checks**: a separate CI job runs the tests of `lumivy-core`, `lumivy-view`, `lumivy-web` and `lumivy-router` under Miri with nightly Rust (fixing a scheduler pointer-provenance UB), and an informational CI job runs `cargo-semver-checks` for the public `lumivy` API against the last release.
 - **Before 1.0, items 1 to 4**: `#[non_exhaustive]` public enums, `Router::current()`, one reactive `error_boundary`, `SsrData` on `Transfer`. See [stability.md](stability.md#before-10).
 
-## Selected additions for 0.4
+## More in 0.4.0
 
 Pulled forward from the resumability review and the 0.5/1.1 ideas. Experimental items stay opt-in and feature-gated until measurements justify them.
 
@@ -69,7 +70,7 @@ Pulled forward from the resumability review and the 0.5/1.1 ideas. Experimental 
 
 ## Completed (0.1.0 + v2 Overhaul)
 
-- **Fine-grained Reactive Core (`lumivy-core`)**: arena-backed `Copy` `Signal<T>` & `Computed<T>`, glitch-free diamond propagation, `batch()`, `untrack()`, zero-clone `with` / `with_untracked`, hierarchical `Scope` ownership, `with_ssr_scope`, `provide_context` / `use_context`, and stale-guarded `Resource<T, E>`.
+- **Fine-grained Reactive Core (`lumivy-core`)**: arena-backed `Copy` `Signal<T>` & `Computed<T>`, effects that run once per change with consistent values, `batch()`, `untrack()`, zero-clone `with` / `with_untracked`, hierarchical `Scope` ownership, `with_ssr_scope`, `provide_context` / `use_context`, and stale-guarded `Resource<T, E>`.
 - **Declarative Views & Zero-Dep Macro (`lumivy-macros`, `lumivy-view`)**: `view!` macro (`class:`/`style:` toggles, `ref` / `node_ref`, `on:*` events including `on:mount`, PascalCase `<Component>` syntax, zero-alloc `StaticText`/`StaticStr`), `show`/`show_or`, keyed `for_each`/`keyed_list`, `dyn_view`, `suspense`/`suspense_resource`, `error_boundary`/`try_view`, `portal`, single-alloc SSR & streaming `render_to_writer`.
 - **WASM DOM & Hydration (`lumivy-web`)**: `Scope`-owned `Mount`, keyed list reconciler, `Portal`, `NodeRef` (`node_ref_element`, `node_ref_focus`), cursor-based `hydrate()`, controlled form/dialog/link elements.
 - **SPA Routing (`lumivy-router`)**: zero-alloc misses, specificity priority, percent-decoding, query parsing, typed params, navigation guards & redirect-loop detection, `link`, `nav_link`, `router_view`, `attach_popstate`.
@@ -88,7 +89,7 @@ Pulled forward from the resumability review and the 0.5/1.1 ideas. Experimental 
 
 Dates are targets, not promises. Each milestone needs the one before it. Releases happen only after the maintainer's go-ahead. Dates are adjusted when a milestone grows; the maintainer can move them.
 
-- **0.4 "Lens, dev and fast pages"** (target end of February 2027; code splitting, islands and full resumability were pulled into 0.4 on 16 December 2026): template hot reload (done on main), code splitting (bundle budgets, `#[lazy]`, the splitter in `lumivy build --split` and lazy routes done on main), islands (done on main), resumability (experimental: lazy islands with event replay and serialized signal state resumed from `data-state`, plus handler regions loading their own code and explicit state from chunks, are done on main), a release workflow that publishes the crates in a fixed order (`lumivy-template` before `lumivy-macros`) after a manual approval (done on main), Miri for `lumivy-core` and `cargo-semver-checks` as an informational CI job (both done on main), community files (code of conduct, security policy, issue and PR templates) (done on main), and the [selected additions for 0.4](#selected-additions-for-04).
+- **0.4 "Lens, dev and fast pages"** (released on 17 December 2026): template hot reload, code splitting (bundle budgets, `#[lazy]`, the splitter in `lumivy build --split` and lazy routes), islands, resumability (experimental: lazy islands with event replay and serialized signal state resumed from `data-state`, plus handler regions loading their own code and explicit state from chunks), a release workflow that publishes the crates in a fixed order (`lumivy-template` before `lumivy-macros`) after a manual approval, Miri for `lumivy-core` and `cargo-semver-checks` as an informational CI job, community files (code of conduct, security policy, issue and PR templates), and the [further additions](#more-in-040).
 - **0.5 "Ready to freeze"** (target end of April 2027): named component props with defaults and optional props (positional props get a deprecation path), an optional axum adapter crate (SSR with streaming, server functions, static files), head and meta tags from views, an `unsafe` audit with `// SAFETY:` comments, Miri across all crates and fuzzing for the `Transfer` JSON, the router and the stream parser, Before 1.0 items 5 and 6, removal of `error_boundary_reactive` and the `Router::current` field, `missing_docs` in every crate.
 - **0.6 "Prove it"** (target end of June 2027): an entry in the js-framework-benchmark and a comparison page against Leptos, Dioxus, Sycamore, Solid and Svelte, reproducible bundle size and SSR throughput numbers on Linux CI, RealWorld (Conduit) and Hacker News reference apps, the website as a book with "coming from Leptos, Dioxus or React" pages, then a public launch.
 - **1.0 release candidate** (target end of August 2027): Before 1.0 item 7, `cargo-semver-checks` blocking, six weeks of fixes only.
@@ -96,5 +97,5 @@ Dates are targets, not promises. Each milestone needs the one before it. Release
 
 ## Later (1.1 candidate)
 
-- Islands and resumability moved to 0.4 (see Milestones).
+- Islands and event-handler resumability shipped in 0.4.0.
 - After that, as users ask for them: static site generation (`lumivy build --static`), headless transitions, a `view!` formatter and editor support.
