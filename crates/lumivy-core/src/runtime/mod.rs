@@ -20,7 +20,7 @@ crate::__local_storage! {
 }
 #[cfg(target_arch = "wasm32")]
 crate::__local_storage! {
-    static BATCH_ENQUEUE_HOOK: Cell<Option<fn(&Runtime, CompKey, bool)>> = const { Cell::new(None) };
+    static BATCH_ENQUEUE_HOOK: Cell<Option<fn(&Runtime, CompKey)>> = const { Cell::new(None) };
 }
 #[cfg(target_arch = "wasm32")]
 crate::__local_storage! {
@@ -63,6 +63,34 @@ unsafe fn drop_closure<F>(ptr: *mut ()) {
     drop(Box::from_raw(ptr as *mut F));
 }
 
+/// Runs every step of a disposal even if one panics, then passes the first
+/// panic on. Does nothing where panics abort (wasm).
+#[derive(Default)]
+struct FirstPanic {
+    #[cfg(panic = "unwind")]
+    payload: Option<Box<dyn Any + Send>>,
+}
+
+impl FirstPanic {
+    #[inline]
+    fn catch(&mut self, f: impl FnOnce()) {
+        #[cfg(panic = "unwind")]
+        if let Err(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+            self.payload.get_or_insert(p);
+        }
+        #[cfg(not(panic = "unwind"))]
+        f();
+    }
+
+    #[inline]
+    fn resume(self) {
+        #[cfg(panic = "unwind")]
+        if let Some(p) = self.payload {
+            std::panic::resume_unwind(p);
+        }
+    }
+}
+
 /// Hot fields are laid out contiguously at the top (`#[repr(C)]`) so `signal_single`,
 /// `signal_diamond`, and `signal_batch` stay within 2 L1 cache lines.
 #[repr(C)]
@@ -78,10 +106,10 @@ pub(crate) struct Runtime {
     pub(crate) notifying_comp: Cell<CompKey>,
     pub(crate) notifying_sig: Cell<u64>,
     pub(crate) pending_computeds: UnsafeCell<CursorQueue>,
-    pub(crate) pending_effects: UnsafeCell<CursorQueue>,
     // --- Cold metadata ---
     pub(crate) ssr_scope: Cell<ScopeKey>,
     pub(crate) next_sig_id: Cell<u64>,
+    pub(crate) next_comp_seq: Cell<CompSeq>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) comp_meta: UnsafeCell<__Buf<CompMeta>>,
     pub(crate) free_comps: UnsafeCell<__Buf<u32>>,
@@ -115,9 +143,9 @@ impl Runtime {
             notifying_comp: Cell::new(NONE_KEY),
             notifying_sig: Cell::new(0),
             pending_computeds: UnsafeCell::new(CursorQueue::new()),
-            pending_effects: UnsafeCell::new(CursorQueue::new()),
             ssr_scope: Cell::new(NONE_KEY),
             next_sig_id: Cell::new(1),
+            next_comp_seq: Cell::new(0),
             #[cfg(not(target_arch = "wasm32"))]
             comp_meta: UnsafeCell::new(__Buf::new()),
             free_comps: UnsafeCell::new(__Buf::new()),
@@ -286,20 +314,21 @@ impl Runtime {
         #[cfg(not(target_arch = "wasm32"))]
         let contexts = self.take_contexts(ctx_head);
 
+        let mut panicked = FirstPanic::default();
         for c in children.into_iter().rev() {
-            self.dispose_scope::<FREE_SIGNALS>(c);
+            panicked.catch(|| self.dispose_scope::<FREE_SIGNALS>(c));
         }
         for k in comps.into_iter().rev() {
-            self.dispose_comp(k);
+            panicked.catch(|| self.dispose_comp(k));
         }
         #[cfg(not(target_arch = "wasm32"))]
         for &k in inline_arr[..inline_len].iter().rev() {
-            self.dispose_comp(k);
+            panicked.catch(|| self.dispose_comp(k));
         }
         #[cfg(target_arch = "wasm32")]
         let _ = (inline_arr, inline_len);
         for cb in cleanups.into_iter().rev() {
-            cb();
+            panicked.catch(cb);
         }
         #[cfg(not(target_arch = "wasm32"))]
         drop(contexts);
@@ -328,6 +357,7 @@ impl Runtime {
             }
         }
         self.free_scopes.borrow_mut().push(idx as u32);
+        panicked.resume();
     }
 
     /// Release a signal whose scope is gone, now or when its turn or borrow ends.
@@ -479,21 +509,15 @@ impl Runtime {
 
     #[cfg(target_arch = "wasm32")]
     #[inline]
-    pub(super) fn enqueue_batch(&self, key: CompKey, is_computed: bool) {
+    pub(super) fn enqueue_batch(&self, key: CompKey) {
         if let Some(f) = BATCH_ENQUEUE_HOOK.with(Cell::get) {
-            f(self, key, is_computed);
+            f(self, key);
         }
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn enqueue_batch_impl(&self, key: CompKey, is_computed: bool) {
-        unsafe {
-            if is_computed {
-                (&mut *self.pending_computeds.get()).push(key);
-            } else {
-                (&mut *self.pending_effects.get()).push(key);
-            }
-        }
+    fn enqueue_batch_impl(&self, key: CompKey) {
+        unsafe { (&mut *self.pending_computeds.get()).push(key) };
     }
 
     /// Store `val` in a free context entry linked before `next`. Returns its handle.
@@ -605,6 +629,35 @@ impl Runtime {
             }
         }
         None
+    }
+
+    /// Where a context lookup starts: the active scope, else the per-run scope
+    /// of the running computation, else that computation's owner.
+    pub(crate) fn context_scope(&self) -> ScopeKey {
+        let sc = self.current_scope.get();
+        if sc != NONE_KEY {
+            return sc;
+        }
+        let cur = self.current_comp.get();
+        let comp = if cur != NONE_KEY {
+            cur
+        } else {
+            self.owner_comp.get()
+        };
+        if comp == NONE_KEY || !self.is_alive(comp) {
+            return NONE_KEY;
+        }
+        let (idx, _) = unpack_key(comp);
+        unsafe {
+            let slot = (&*self.comps.get()).get_unchecked(idx);
+            if slot.run_scope != NONE_KEY {
+                return slot.run_scope;
+            }
+            #[cfg(target_arch = "wasm32")]
+            return slot.owner_scope;
+            #[cfg(not(target_arch = "wasm32"))]
+            return (&*self.comp_meta.get()).get_unchecked(idx).owner_scope;
+        }
     }
 
     /// Nearest non-ephemeral owner for signals created in a computation.
@@ -852,8 +905,19 @@ impl Runtime {
     ) -> CompKey {
         let flags = (if is_computed { FLAG_IS_COMPUTED } else { 0 })
             | (if scope_owned { FLAG_SCOPE_OWNED } else { 0 });
+        let seq = self.next_comp_seq.get();
+        self.next_comp_seq.set(seq.wrapping_add(1));
+        let running = match self.current_comp.get() {
+            NONE_KEY => self.owner_comp.get(),
+            comp => comp,
+        };
         unsafe {
             let comps = &mut *self.comps.get();
+            if running != NONE_KEY {
+                if let Some(slot) = comps.get_mut(unpack_key(running).0) {
+                    slot.flags |= FLAG_IS_OWNER;
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             let meta = &mut *self.comp_meta.get();
             if let Some(idx) = (&mut *self.free_comps.get()).pop() {
@@ -867,6 +931,7 @@ impl Runtime {
                 slot.run_scope = NONE_KEY;
                 slot.call = Some(call);
                 slot.data = data;
+                slot.seq = seq;
                 #[cfg(target_arch = "wasm32")]
                 {
                     slot.owner_scope = owner_scope;
@@ -896,6 +961,7 @@ impl Runtime {
                     run_scope: NONE_KEY,
                     gen,
                     flags,
+                    seq,
                     #[cfg(target_arch = "wasm32")]
                     owner_scope,
                     #[cfg(target_arch = "wasm32")]
@@ -1074,8 +1140,7 @@ impl Runtime {
                     None
                 } else {
                     slot.gen = slot.gen.wrapping_add(1);
-                    slot.flags &=
-                        !(FLAG_IN_EFFECT_QUEUE | FLAG_IN_PENDING_COMP | FLAG_IN_PENDING_EFFECT);
+                    slot.flags &= !(FLAG_IN_EFFECT_QUEUE | FLAG_IN_PENDING_COMP);
                     let old_run_scope = slot.run_scope;
                     if old_run_scope != NONE_KEY {
                         slot.run_scope = NONE_KEY;

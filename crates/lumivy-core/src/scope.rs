@@ -227,19 +227,23 @@ pub(crate) fn resolved_owner_scope() -> Option<Scope> {
         .flatten()
 }
 
-/// Provide a typed context value in the currently active [`Scope`].
-/// No-op if called outside any active `Scope`.
+/// Provide a typed context value in the currently active [`Scope`]. Inside an
+/// effect or computed without an active scope, the value lasts until the next
+/// run and is visible to everything created in this run.
+/// No-op outside any owner.
 pub fn provide_context<T: 'static>(val: T) {
-    let sc = RT.with(|rt| rt.current_scope.get());
-    if sc != NONE_KEY {
-        Scope { key: sc }.provide_context(val);
+    #[cfg(target_arch = "wasm32")]
+    crate::runtime::enable_run_scope_dispose_hook();
+    if let Some(key) = RT.with(|rt| rt.resolve_owner_scope()) {
+        Scope { key }.provide_context(val);
     }
 }
 
 /// Look up a typed context value from the active [`Scope`] (or owning effect's scope)
 /// walking up the parent chain.
 pub fn use_context<T: Clone + 'static>() -> Option<T> {
-    current_scope().and_then(|s| s.use_context::<T>())
+    let key = RT.try_with(|rt| rt.context_scope()).ok()?;
+    Scope { key }.use_context::<T>()
 }
 
 /// Run `f` inside a temporary root scope and reclaim all signals, effects,

@@ -15,8 +15,9 @@ pub(crate) const FLAG_RUNNING: u8 = 1 << 0;
 pub(crate) const FLAG_IS_COMPUTED: u8 = 1 << 1;
 pub(crate) const FLAG_IN_EFFECT_QUEUE: u8 = 1 << 2;
 pub(crate) const FLAG_IN_PENDING_COMP: u8 = 1 << 3;
-pub(crate) const FLAG_IN_PENDING_EFFECT: u8 = 1 << 4;
 pub(crate) const FLAG_SCOPE_OWNED: u8 = 1 << 5;
+/// Created other computations while running, so it may dispose them.
+pub(crate) const FLAG_IS_OWNER: u8 = 1 << 4;
 
 /// Packed runtime state bit layout (single `Cell<u32>`):
 /// - bit 0: `flushing`
@@ -50,7 +51,7 @@ pub(crate) fn trap_wasm() -> ! {
     core::arch::wasm32::unreachable()
 }
 
-/// Hot 32-byte computation slot (2 slots per 64-byte cache line on 64-bit).
+/// Hot computation slot, 40 bytes on 64-bit.
 /// Direct `(call, data)` avoids vtable pointer chase on every notification.
 /// Cold metadata (`owner_scope`, `drop_fn`, `known_sigs`) lives in parallel `CompMeta`.
 pub(crate) struct CompSlot {
@@ -59,6 +60,7 @@ pub(crate) struct CompSlot {
     pub(crate) run_scope: ScopeKey,
     pub(crate) gen: u32,
     pub(crate) flags: u8,
+    pub(crate) seq: CompSeq,
     #[cfg(target_arch = "wasm32")]
     pub(crate) owner_scope: ScopeKey,
     #[cfg(target_arch = "wasm32")]
@@ -66,7 +68,7 @@ pub(crate) struct CompSlot {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<CompSlot>() == 32);
+const _: () = assert!(std::mem::size_of::<CompSlot>() == 40);
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct CompMeta {
@@ -140,9 +142,18 @@ pub(crate) struct ContextEntry {
     pub(crate) next: u32,
 }
 
+/// Creation order of a computation. A computation is always older than what it
+/// creates.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type CompSeq = u64;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type CompSeq = u32;
+
 pub(crate) struct CursorQueue {
     items: __Buf<CompKey>,
     head: usize,
+    /// Newest computation in the queue; only kept by [`push_effect`](Self::push_effect).
+    last: CompSeq,
 }
 
 impl CursorQueue {
@@ -150,6 +161,7 @@ impl CursorQueue {
         Self {
             items: __Buf::new(),
             head: 0,
+            last: 0,
         }
     }
 
@@ -163,6 +175,38 @@ impl CursorQueue {
         self.items.push(key);
     }
 
+    /// Queue the effect in `comps[idx]`. One that created computations goes in
+    /// front of everything newer, so it can dispose them before they run.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn push_effect(&mut self, comps: &__Buf<CompSlot>, idx: usize, key: CompKey) {
+        self.items.push(key);
+        let slot = unsafe { comps.get_unchecked(idx) };
+        if slot.seq >= self.last {
+            self.last = slot.seq;
+        } else if slot.flags & FLAG_IS_OWNER != 0 {
+            self.move_forward(comps, slot.seq);
+        }
+    }
+
+    /// Move the last entry in front of the first one newer than `seq`.
+    #[cold]
+    #[inline(never)]
+    fn move_forward(&mut self, comps: &__Buf<CompSlot>, seq: CompSeq) {
+        // Safety: indexes stay below `len`, and computation slots are never
+        // removed. Stale keys may misplace themselves but are skipped anyway.
+        unsafe {
+            let last = self.items.len() - 1;
+            let items = self.items.as_mut_ptr();
+            let key = *items.add(last);
+            let mut at = self.head;
+            while at < last && comps.get_unchecked(unpack_key(*items.add(at)).0).seq < seq {
+                at += 1;
+            }
+            std::ptr::copy(items.add(at), items.add(at + 1), last - at);
+            *items.add(at) = key;
+        }
+    }
+
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     pub(crate) fn pop(&mut self) -> Option<CompKey> {
         if self.head >= self.items.len() {
@@ -173,6 +217,7 @@ impl CursorQueue {
         if self.head == self.items.len() {
             self.items.clear();
             self.head = 0;
+            self.last = 0;
         }
         Some(key)
     }

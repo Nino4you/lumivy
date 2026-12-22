@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stay readable until it returns. `Scope::dispose` still keeps signals
   readable. See `docs/migration.md`.
 
+- An effect that created other effects runs before them, also inside `batch`
+  and when it is woken in the middle of an update. Signals read without a
+  closure in a `for_each` / `keyed_list` row or a `show` branch no longer
+  subscribe the list or condition.
+- A form field created inside a `show` branch or list row leaves its `Form`
+  when the branch or row is removed. Only fields on the page count for
+  `is_valid()` and `submit()`.
+- `lumivy build` counts only snippets the page really imports as `initial`
+  and marks the others as not loaded.
+
 ### Added
 
 - `Signal::is_alive()` tells whether a signal was freed, for example after an
@@ -34,6 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A child effect could run before the parent that was about to dispose it and
+  read outdated state, for example `opt.get().unwrap()` after `opt.set(None)`.
+- `Form::submit()` and `is_valid()` panicked after a branch with a field was
+  closed.
+- A panic in an `on_cleanup` callback no longer skips the other callbacks,
+  effects and signals of the scope. The first panic is passed on at the end.
+- `provide_context` inside an effect or computed did nothing. It now lasts
+  until the next run and reaches everything created in this run.
 - WebAssembly memory no longer grows with every branch switch or replaced
   list row (#29).
 - Using a signal after `Scope::dispose_all` is no longer a use-after-free:

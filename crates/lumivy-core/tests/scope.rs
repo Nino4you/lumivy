@@ -249,3 +249,39 @@ fn on_change_in_skips_initial_run_and_disposes_with_scope() {
     s.set(30);
     assert_eq!(*seen.borrow(), vec![20, 200]);
 }
+
+#[test]
+fn a_panicking_cleanup_does_not_skip_the_rest() {
+    use lumivy_core::{signal, Effect, Scope};
+    use std::cell::{Cell, RefCell};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::rc::Rc;
+
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let push = |name: &'static str| {
+        let log = log.clone();
+        move || log.borrow_mut().push(name)
+    };
+    let scope = Scope::new();
+    let child = scope.child();
+    scope.on_cleanup(push("first"));
+    scope.on_cleanup(|| panic!("second"));
+    scope.on_cleanup(push("third"));
+    child.on_cleanup(|| panic!("child"));
+    child.on_cleanup(push("child"));
+    let source = signal(0);
+    let runs = Rc::new(Cell::new(0));
+    let r = runs.clone();
+    let _e = Effect::new_in(scope, move || {
+        source.get();
+        r.set(r.get() + 1);
+    });
+    let owned = scope.run(|| signal(1));
+
+    let err = catch_unwind(AssertUnwindSafe(|| scope.dispose_all())).unwrap_err();
+    assert_eq!(err.downcast_ref::<&str>(), Some(&"child"), "first panic");
+    assert_eq!(*log.borrow(), ["child", "third", "first"]);
+    source.set(1);
+    assert_eq!(runs.get(), 1);
+    assert!(!owned.is_alive());
+}

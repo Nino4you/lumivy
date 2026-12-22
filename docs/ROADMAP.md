@@ -4,6 +4,7 @@
 
 - **Branch-owned signals are freed**: replaced `dyn_view` / `show` branches and removed list rows release their signals, and stale handles are checked instead of reading freed memory (issue #29). Behavior change, see the [migration guide](migration.md#04-to-the-next-release).
 - **Server and memory safety fixes**: JSON nesting is limited to 128 levels, so a small hostile request can no longer abort a server, and a computed that disposes its own scope no longer frees a borrowed value.
+- **Reactive core fixes**: parent effects run before the effects they own, form fields leave the form with their branch, a panicking cleanup no longer skips the rest, `provide_context` works inside effects, and plain reads in list rows no longer subscribe the whole list.
 
 ## Done on main (unreleased, planned for 0.4)
 

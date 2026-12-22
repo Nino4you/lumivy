@@ -1,8 +1,10 @@
 use super::slots::{
-    unpack_key, CompKey, ScopeKey, SignalHeader, FLAG_IN_EFFECT_QUEUE, FLAG_IN_PENDING_COMP,
-    FLAG_IN_PENDING_EFFECT, FLAG_IS_COMPUTED, FLAG_RUNNING, NONE_KEY, SPILLED_KEY,
-    STATE_BATCH_UNIT, STATE_FLUSHING, STATE_PROP_MASK,
+    unpack_key, CompKey, SignalHeader, FLAG_IN_EFFECT_QUEUE, FLAG_IN_PENDING_COMP,
+    FLAG_IS_COMPUTED, FLAG_RUNNING, NONE_KEY, SPILLED_KEY, STATE_BATCH_UNIT, STATE_FLUSHING,
+    STATE_PROP_MASK,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use super::slots::{ScopeKey, FLAG_IS_OWNER};
 use super::Runtime;
 #[cfg(not(target_arch = "wasm32"))]
 use std::mem::MaybeUninit;
@@ -24,7 +26,7 @@ impl Runtime {
                     if (slot.flags & FLAG_IN_PENDING_COMP) == 0 {
                         slot.flags |= FLAG_IN_PENDING_COMP;
                         #[cfg(target_arch = "wasm32")]
-                        self.enqueue_batch(key, true);
+                        self.enqueue_batch(key);
                         #[cfg(not(target_arch = "wasm32"))]
                         (&mut *self.pending_computeds.get()).push(key);
                     }
@@ -47,20 +49,10 @@ impl Runtime {
                 if (slot.flags & FLAG_RUNNING) != 0 {
                     return true;
                 }
-                if state >= STATE_BATCH_UNIT {
-                    if (slot.flags & FLAG_IN_PENDING_EFFECT) == 0 {
-                        slot.flags |= FLAG_IN_PENDING_EFFECT;
-                        #[cfg(target_arch = "wasm32")]
-                        self.enqueue_batch(key, false);
-                        #[cfg(not(target_arch = "wasm32"))]
-                        (&mut *self.pending_effects.get()).push(key);
-                    }
-                    return true;
-                }
-                if (state & (STATE_PROP_MASK | STATE_FLUSHING)) != 0 {
+                if state != 0 {
                     if (slot.flags & FLAG_IN_EFFECT_QUEUE) == 0 {
                         slot.flags |= FLAG_IN_EFFECT_QUEUE;
-                        (&mut *self.effect_queue.get()).push(key);
+                        (&mut *self.effect_queue.get()).push_effect(comps, idx, key);
                     }
                     return true;
                 }
@@ -239,106 +231,7 @@ impl Runtime {
         }
 
         if !was_flushing && (self.state.get() & STATE_PROP_MASK) == 0 {
-            let prev_current = self.current_comp.get();
-            let prev_scope = self.current_scope.replace(NONE_KEY);
-            let prev_sig = self.notifying_sig.replace(0);
-            let prev_comp = self.notifying_comp.get();
-            struct BatchEffectGuard<'a> {
-                rt: &'a Runtime,
-                prev_current: CompKey,
-                prev_scope: ScopeKey,
-                prev_sig: u64,
-                prev_comp: CompKey,
-            }
-            impl Drop for BatchEffectGuard<'_> {
-                fn drop(&mut self) {
-                    self.rt.notifying_comp.set(self.prev_comp);
-                    self.rt.notifying_sig.set(self.prev_sig);
-                    self.rt.current_scope.set(self.prev_scope);
-                    self.rt.current_comp.set(self.prev_current);
-                }
-            }
-            let _bg = BatchEffectGuard {
-                rt: self,
-                prev_current,
-                prev_scope,
-                prev_sig,
-                prev_comp,
-            };
-
-            struct SlotGuard<'a> {
-                rt: &'a Runtime,
-                idx: usize,
-                gen: u32,
-            }
-            impl Drop for SlotGuard<'_> {
-                #[inline(always)]
-                fn drop(&mut self) {
-                    let disposed = unsafe {
-                        let comps = &mut *self.rt.comps.get();
-                        let slot = comps.get_unchecked_mut(self.idx);
-                        slot.flags &= !FLAG_RUNNING;
-                        slot.gen != self.gen
-                    };
-                    if disposed {
-                        self.rt.finish_disposed_running(self.idx);
-                    }
-                }
-            }
-
-            while let Some(key) = unsafe { (&mut *self.pending_effects.get()).pop() } {
-                let (idx, gen) = unpack_key(key);
-                let Some((old_run_scope, call, data)) = (unsafe {
-                    let comps = &mut *self.comps.get();
-                    let slot = comps.get_unchecked_mut(idx);
-                    slot.flags &= !FLAG_IN_PENDING_EFFECT;
-                    if slot.gen != gen || (slot.flags & (FLAG_IN_EFFECT_QUEUE | FLAG_RUNNING)) != 0
-                    {
-                        None
-                    } else {
-                        slot.call.map(|call| {
-                            slot.flags |= FLAG_RUNNING;
-                            let old = slot.run_scope;
-                            if old != NONE_KEY {
-                                slot.run_scope = NONE_KEY;
-                            }
-                            (old, call, slot.data)
-                        })
-                    }
-                }) else {
-                    continue;
-                };
-                if old_run_scope != NONE_KEY {
-                    self.dispose_scope::<false>(old_run_scope);
-                }
-                if self.disposed_running(idx, gen) {
-                    continue;
-                }
-                self.current_comp.set(key);
-                self.notifying_comp.set(key);
-                let _sg = SlotGuard { rt: self, idx, gen };
-                unsafe { call(data) };
-            }
-            drop(_bg);
-            if unsafe { !(&*self.effect_queue.get()).is_empty() } {
-                self.drain_effects();
-            }
-        } else {
-            while let Some(key) = unsafe { (&mut *self.pending_effects.get()).pop() } {
-                let (idx, gen) = unpack_key(key);
-                unsafe {
-                    let comps = &mut *self.comps.get();
-                    let slot = comps.get_unchecked_mut(idx);
-                    slot.flags &= !FLAG_IN_PENDING_EFFECT;
-                    if slot.gen != gen {
-                        continue;
-                    }
-                    if (slot.flags & (FLAG_IN_EFFECT_QUEUE | FLAG_RUNNING)) == 0 {
-                        slot.flags |= FLAG_IN_EFFECT_QUEUE;
-                        (&mut *self.effect_queue.get()).push(key);
-                    }
-                }
-            }
+            self.drain_effects();
         }
     }
 
@@ -496,14 +389,9 @@ impl Runtime {
                             return;
                         }
                         if (slot.flags & FLAG_IS_COMPUTED) == 0 {
-                            if state >= STATE_BATCH_UNIT {
-                                if (slot.flags & (FLAG_RUNNING | FLAG_IN_PENDING_EFFECT)) == 0 {
-                                    slot.flags |= FLAG_IN_PENDING_EFFECT;
-                                    (&mut *self.pending_effects.get()).push(sub0);
-                                }
-                            } else if (slot.flags & (FLAG_RUNNING | FLAG_IN_EFFECT_QUEUE)) == 0 {
+                            if (slot.flags & (FLAG_RUNNING | FLAG_IN_EFFECT_QUEUE)) == 0 {
                                 slot.flags |= FLAG_IN_EFFECT_QUEUE;
-                                (&mut *self.effect_queue.get()).push(sub0);
+                                (&mut *self.effect_queue.get()).push_effect(comps, idx, sub0);
                             }
                             return;
                         }
@@ -671,26 +559,34 @@ impl Runtime {
             unsafe { std::slice::from_raw_parts(stack_buf.as_ptr() as *const CompKey, len) }
         };
 
-        // Direct leaf-effect loop when top-level and no Computed subscribers.
+        // Direct leaf-effect loop when top-level, without Computed
+        // subscribers and without an owner behind newer effects.
         if self.state.get() == 0 {
-            let (any_computed, any_dead) = unsafe {
+            let (needs_queue, any_dead) = unsafe {
                 let comps = &*self.comps.get();
-                let mut has_comp = false;
+                let mut needs_queue = false;
                 let mut has_dead = false;
+                let mut last = 0;
                 for &k in slice {
                     let (idx, gen) = unpack_key(k);
                     let slot = comps.get_unchecked(idx);
                     if slot.gen != gen {
                         has_dead = true;
-                    } else if (slot.flags & FLAG_IS_COMPUTED) != 0 {
-                        has_comp = true;
+                        continue;
+                    }
+                    let seq = slot.seq;
+                    if (slot.flags & FLAG_IS_COMPUTED) != 0
+                        || (seq < last && (slot.flags & FLAG_IS_OWNER) != 0)
+                    {
+                        needs_queue = true;
                         break;
                     }
+                    last = last.max(seq);
                 }
-                (has_comp, has_dead)
+                (needs_queue, has_dead)
             };
 
-            if !any_computed {
+            if !needs_queue {
                 if any_dead {
                     self.prune_many_subs(header);
                 }
@@ -796,7 +692,7 @@ impl Runtime {
             let comps = &mut *self.comps.get();
             if in_batch {
                 let pc = &mut *self.pending_computeds.get();
-                let pe = &mut *self.pending_effects.get();
+                let eq = &mut *self.effect_queue.get();
                 for &k in slice {
                     let (idx, gen) = unpack_key(k);
                     let slot = comps.get_unchecked_mut(idx);
@@ -809,9 +705,9 @@ impl Runtime {
                             slot.flags |= FLAG_IN_PENDING_COMP;
                             pc.push(k);
                         }
-                    } else if (slot.flags & (FLAG_RUNNING | FLAG_IN_PENDING_EFFECT)) == 0 {
-                        slot.flags |= FLAG_IN_PENDING_EFFECT;
-                        pe.push(k);
+                    } else if (slot.flags & (FLAG_RUNNING | FLAG_IN_EFFECT_QUEUE)) == 0 {
+                        slot.flags |= FLAG_IN_EFFECT_QUEUE;
+                        eq.push_effect(comps, idx, k);
                     }
                 }
             } else {
@@ -844,7 +740,7 @@ impl Runtime {
                         }
                     } else if (slot.flags & (FLAG_RUNNING | FLAG_IN_EFFECT_QUEUE)) == 0 {
                         slot.flags |= FLAG_IN_EFFECT_QUEUE;
-                        eq.push(k);
+                        eq.push_effect(comps, idx, k);
                     }
                 }
             }
