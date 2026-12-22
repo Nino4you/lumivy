@@ -395,8 +395,8 @@ pub fn build_app(initial_path: &str, auto_resolve_resource: bool) -> (View, Rout
             GuardDecision::Redirect("/login".to_string())
         }
     });
-    // Ensure guarded initial route (e.g. direct SSR GET /admin) applies guard redirect.
-    router.navigate(initial_path);
+    // Guards also run for the start path, for example a direct GET /admin.
+    router.check_start();
 
     let router_outlet = router.clone();
     let router_nav = router.clone();

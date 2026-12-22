@@ -37,6 +37,7 @@ function nativeClick(e) {
     if (!t || !t.tagName) return false;
     if (t.tagName === 'INPUT') return nativeInput(t);
     if (!t.closest) return false;
+    if ((e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && t.closest('a[href]')) return true;
     const label = t.closest('label');
     return !!(label && nativeInput(label.control));
 }

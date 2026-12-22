@@ -184,7 +184,7 @@ impl Routes {
     }
 }
 
-fn join(base: &str, path: &str) -> String {
+pub(crate) fn join(base: &str, path: &str) -> String {
     let mut out = String::from("/");
     for seg in base.split('/').chain(path.split('/')) {
         if seg.is_empty() {
@@ -295,7 +295,8 @@ fn level(table: Rc<Table>, active: Active, depth: usize) -> View {
 }
 
 /// Render `routes` for the current path of `router`. Layouts stay mounted
-/// while the path stays below them.
+/// while the path stays below them. Runs the guards for the start path first,
+/// see [`Router::check_start`].
 pub fn routes_view(router: &Router, routes: &Routes) -> View {
     let mut pages = Vec::new();
     routes.flatten("", &mut Vec::new(), &mut |pattern, chain| {
@@ -305,6 +306,7 @@ pub fn routes_view(router: &Router, routes: &Routes) -> View {
         pages,
         fallback: routes.fallback.clone(),
     });
+    router.check_start();
     let r = router.clone();
     let t = table.clone();
     let active: Active = Computed::new(move || {

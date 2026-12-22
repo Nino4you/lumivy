@@ -54,7 +54,7 @@ change, and what has to happen before 1.0 freezes the API.
 
 | Status | API |
 | --- | --- |
-| Stable | `Router` (`new`, `with_path`, `navigate`, `navigate_browser`, `try_navigate`, `resolve`, guards), `link`, `nav_link`, `router_view`, `Params`, `TypedParams`, `parse_query`, `percent_decode` |
+| Stable | `Router` (`new`, `with_path`, `navigate`, `navigate_browser`, `try_navigate`, `resolve`, guards), `link`, `nav_link`, `nav_link_prefix`, `router_view`, `Params`, `TypedParams`, `parse_query`, `query_all`, `percent_decode` |
 | Provisional | `Routes`, `Outlet`, `routes_view` — new in 0.3 |
 | Provisional | `Router::current()` and `CurrentPath` (read-only accessor), `MemoryHistory::back` / `can_go_back` — new in 0.4 |
 | Deprecated | The public field `Router::current`; use `Router::current()` to read and `navigate` to write. It is removed before 1.0. |

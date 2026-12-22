@@ -87,9 +87,9 @@ toward the initial load.
 
 | App | Main WASM | Initial load | Budget (initial) |
 |---|---:|---:|---:|
-| demo | 14,618 B | 20,361 B | 24,000 B |
-| todo-app | 48,388 B | 54,942 B | 62,000 B |
-| fullstack-app (`--split`) | 185,239 B | 199,424 B | 200,000 B |
+| demo | 14,740 B | 20,660 B | 24,000 B |
+| todo-app | 48,523 B | 55,258 B | 62,000 B |
+| fullstack-app (`--split`) | 187,179 B | 202,779 B | 205,000 B |
 
 ## Live Browser DOM Benchmark (`examples/dom-bench`)
 

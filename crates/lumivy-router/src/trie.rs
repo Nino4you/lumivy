@@ -162,7 +162,7 @@ fn next_seg<'a>(path: &'a str, bytes: &'a [u8], pos: &mut usize) -> Option<(&'a 
         let b = unsafe { *bytes.get_unchecked(i) };
         if b == b'/' {
             i += 1;
-        } else if b == b'?' {
+        } else if b == b'?' || b == b'#' {
             *pos = len;
             return None;
         } else {
@@ -177,14 +177,15 @@ fn next_seg<'a>(path: &'a str, bytes: &'a [u8], pos: &mut usize) -> Option<(&'a 
     let mut has_pct = false;
     while i < len {
         let b = unsafe { *bytes.get_unchecked(i) };
-        if b == b'/' || b == b'?' {
+        // Letters are above `?` and take only the first comparison.
+        if b <= b'?' && (b == b'/' || b == b'?' || b == b'#') {
             break;
         }
         has_pct |= b == b'%';
         i += 1;
     }
     let seg = unsafe { path.get_unchecked(start..i) };
-    *pos = if i < len && unsafe { *bytes.get_unchecked(i) } == b'?' {
+    *pos = if i < len && unsafe { *bytes.get_unchecked(i) } != b'/' {
         len
     } else {
         i

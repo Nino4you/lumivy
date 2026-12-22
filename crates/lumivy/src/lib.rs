@@ -41,6 +41,16 @@ pub mod router {
         lumivy_router::nav_link(router, to, active_class, label)
     }
 
+    pub fn nav_link_prefix(
+        router: &Router,
+        to: &str,
+        active_class: &str,
+        label: impl Into<lumivy_view::View>,
+    ) -> lumivy_view::View {
+        lumivy_web::__hooks::enable_rich_bindings();
+        lumivy_router::nav_link_prefix(router, to, active_class, label)
+    }
+
     pub fn router_view(
         router: &Router,
         render: impl Fn(Option<(String, Params)>) -> lumivy_view::View + 'static,

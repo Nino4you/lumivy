@@ -31,7 +31,10 @@ pub fn start() {
         islands::handler_registry().start();
         return;
     }
-    mount(path, lumivy::read_ssr_data());
+    mount(
+        lumivy::router::browser::current_path(),
+        lumivy::read_ssr_data(),
+    );
 }
 
 #[cfg(target_arch = "wasm32")]

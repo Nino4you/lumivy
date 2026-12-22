@@ -821,6 +821,13 @@ def hydrate(page, dist):
         expect(page.get_by_text("Klicks: 1", exact=True)).to_be_visible()
         page.locator('a[href="/admin"]').click()
         expect(page).to_have_url(url + "/login")
+        # A direct visit is guarded too, and a modified click opens a new tab.
+        page.goto(url + "/admin?x=1")
+        expect(page).to_have_url(url + "/login")
+        with page.context.expect_page() as opened:
+            page.locator('a[href="/notes"]').first.click(modifiers=["ControlOrMeta"])
+        opened.value.close()
+        expect(page).to_have_url(url + "/login")
 
         # Client navigation loads the list through a server function.
         calls = []

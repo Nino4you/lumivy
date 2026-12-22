@@ -7,8 +7,9 @@
 - Static segments (`/users/new`), named params (`/users/:id`), trailing wildcards (`/files/*` capturing `*rest`).
 - Specificity priority (left to right): `static > :param > *`. Exhausted routes beat wildcard continuations (`/` over `/*`).
 - Matching parses segments onto a stack-allocated `[&str; 16]` (`StackSegs`), so unmatched `resolve()` scans take **0 heap allocations**.
+- The query and a `#hash` are not part of the match: `/docs?x=1#intro` resolves like `/docs`.
 - Percent-decoding (`percent_decode`) handles `%XX` once (`+` stays literal); malformed escapes fall back safely.
-- `parse_query("?a=1&b=two")` yields `Params` (`BTreeMap<String, String>`); `TypedParams` exposes `get_str`, `get_i64`, `get_bool`.
+- `parse_query("?a=1&b=two")` yields `Params` (`BTreeMap<String, String>`). `+` is a space, a key without `=` has an empty value, and the last of repeated keys wins; `query_all(qs, "tag")` returns all of them. `TypedParams` exposes `get_str`, `get_i64`, `get_bool`.
 
 ## Reactive `Router` & Navigation Guards
 
@@ -19,16 +20,29 @@
 - `Router::new(&[...])` / `Router::with_path(&[...], "/initial")`
 - `resolve(path)` / `resolve_current()`
 - `add_guard(|req: &NavRequest<'_>| GuardDecision)` — global guard evaluated before per-route guards
-- `add_route_guard("/pattern", |req| GuardDecision)` — runs when resolved pattern matches
+- `add_route_guard("/pattern", |req| GuardDecision)` — runs when the target resolves to that pattern. Extra slashes do not matter; a pattern without a route is reported on the console.
+- `check_start()` — runs the guards for the start path, once, with an empty `req.from`. `router_view` and `routes_view` call it, so register guards before you create them. A redirect replaces the start path; a blocked one renders the 404 view.
 - `GuardDecision::{Allow, Block, Redirect(next)}` — multi-hop redirects are evaluated up to `MAX_REDIRECTS = 8` before committing a single `current.set(final_path)` (loops return `NavOutcome::RedirectLoop`)
 - `try_navigate(to) -> NavOutcome::{Allowed(String), Blocked, RedirectLoop}`
-- `navigate(to)` / `navigate_browser(to)` (on `wasm32`, plans guards first, then calls `history.pushState`)
-- `attach_popstate(scope)` — registers browser `popstate` handler (guarded via `replaceState`) and removes it on `scope.dispose()`
+- `navigate(to)` / `navigate_browser(to)` (on `wasm32`, plans guards first, then adds a history entry; the current URL is replaced instead)
+- `attach_popstate(scope)` — follows the back and forward buttons until `scope.dispose()`. A blocked step returns to the entry it came from.
+- A target that differs only in its `#hash` skips the guards and keeps the page mounted.
+
+**Guards do not protect data.** They only decide what is shown, and anyone can call your server directly. Check permissions in every server function and route. In SSR the guards run on the server as well: if `router.path()` differs from the requested path after building the page, answer with an HTTP redirect.
+
+### Scrolling and focus
+
+`navigate_browser` and links start a new page at the top or at the `#hash` target; back and forward restore the old position, also after a reload. `router.scroll_on_navigate(false)` leaves scrolling to you.
+
+`router.focus_on_navigate("h1")` moves the focus to the first match after every page change, so screen readers announce the new page. It is off by default.
+
+With `Router::with_path` in the browser pass `lumivy::router::browser::current_path()`, which includes query and hash.
 
 ## SPA UI Helpers
 
-- `link(&router, "/about", "About")` — renders `<a href="/about" data-lumivy-link="">About</a>`; `lumivy-web` prevents full-page reload on click and calls `router.navigate_browser`. Links to lazy routes also carry `data-lumivy-preload="<chunk>"`, which fetches the chunk on hover, focus or when visible in a split build.
-- `nav_link(&router, "/users/42", "active", "Ada")` — like `link`, plus reactively toggles `active` class and `aria-current="page"`.
+- `link(&router, "/about", "About")` — renders `<a href="/about" data-lumivy-link="">About</a>`; `lumivy-web` prevents full-page reload on click and calls `router.navigate_browser`. Clicks with Ctrl, Cmd, Shift or Alt and links with `target` or `download` stay with the browser. Links to lazy routes also carry `data-lumivy-preload="<chunk>"`, which fetches the chunk on hover, focus or when visible in a split build.
+- `nav_link(&router, "/users/42", "active", "Ada")` — like `link`, plus reactively toggles `active` class and `aria-current="page"`. Trailing slashes and the hash do not matter, the query only if the link has one.
+- `nav_link_prefix(&router, "/docs", "active", "Docs")` — also active below its target, for example on `/docs/7`, there with `aria-current="true"`.
 - `router_view(&router, |matched| ...)` — mounts the active route view inside a child `Scope` and disposes the previous page's `Scope` on navigation.
 
 ## Lazy routes
