@@ -38,6 +38,8 @@ change, and what has to happen before 1.0 freezes the API.
 | --- | --- |
 | Stable | `view!` syntax as documented in the [syntax guide](syntax.md), `el`, `ElementBuilder`, `fragment`, `show`, `show_or`, `for_each`, `keyed_list`, `dyn_view`, `portal`, `NodeRef` |
 | Stable | `render_to_string`, `render_to_writer`, `render_app` |
+| Provisional | `#[component]` and `#[prop(..)]` (named props) — new since 0.4 |
+| Deprecated | Two or more positional props on a tag whose function has no `#[component]`. |
 | Provisional | `suspense`, `suspense_resource`, `error_boundary`, `ErrorBoundaryOutput`, `try_view`. `error_boundary_reactive` is deprecated and is removed before 1.0. |
 | Provisional | `suspense_future`, `suspense_stream`, `render_to_async_writer(_with)`, `StreamOptions`, `AsyncWrite`, `STREAM_SWAP_JS`, `island`, `island_with`, `HydrateOn`, `ISLAND_TAG` |
 | Internal | `View` variants. Match on them only in renderers; `View` is `#[non_exhaustive]`. |

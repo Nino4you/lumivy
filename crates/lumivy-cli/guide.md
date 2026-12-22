@@ -32,11 +32,11 @@ for the target and bundler. `lumivy dev` serves the app until you stop it.
 Write components, props and reactive attributes.
 
 ```rust
-use lumivy::{render_to_string, signal, view, View};
+use lumivy::{component, render_to_string, signal, view, View};
 
-#[allow(non_snake_case)]
-fn Card(title: &str, body: View) -> View {
-    view! { <section><h2>{title}</h2>{body}</section> }
+#[component]
+fn Card(title: &str, #[prop(default = "card")] class: &str, children: View) -> View {
+    view! { <section class={class.to_string()}><h2>{title}</h2>{children}</section> }
 }
 
 let active = signal(false);
@@ -51,8 +51,12 @@ active.set(true);
 assert!(render_to_string(&ui).contains("aria-pressed=\"true\""));
 ```
 
-Props are positional in function signature order. Nested children become
-the last `View` argument. Quote literal text, wrap Rust expressions in
+Put `#[component]` on every component: props are then matched by name, in
+any order, and wrong names are compile errors. Nested content becomes the
+`children` parameter. `#[prop(default)]`, `#[prop(default = value)]` and
+`#[prop(optional)]` (type `Option<T>`, pass the bare `T`) make a prop
+optional, `#[prop(into)]` converts it. Without the attribute props are
+positional in signature order. Quote literal text, wrap Rust expressions in
 braces and close void tags with `/>`. For ARIA booleans use strings.
 HTML boolean attributes such as `disabled` use actual booleans.
 

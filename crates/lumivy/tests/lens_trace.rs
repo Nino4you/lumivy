@@ -147,3 +147,24 @@ fn broken_contract_shows_the_trace() {
     });
     assert_updates!(ui, ui.click("inc").unwrap());
 }
+
+#[test]
+fn elements_in_a_component_tag_report_their_line() {
+    #[lumivy::component]
+    fn Frame(children: lumivy::View) -> lumivy::View {
+        view! { <section>{children}</section> }
+    }
+    let n = signal(0);
+    let p_line = line!() + 3;
+    let ui = view! {
+        <Frame>
+            <p>{n}</p>
+        </Frame>
+    };
+    let page = testing::mount(&ui);
+    let (_, trace) = lens::trace(|| n.set(1));
+    let runs: Vec<_> = trace.runs().collect();
+    assert_eq!(runs.len(), 1, "{trace}");
+    assert_eq!(runs[0].1.line(), p_line, "{trace}");
+    drop(page);
+}

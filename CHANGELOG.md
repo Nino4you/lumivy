@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A component tag must name an item. `<Row />` for a local variable
+  `let Row = || ..` no longer compiles, write `{Row()}`.
 - **Behavior change:** computeds recompute when they are read instead of right
   after every change, at most once per change. They no longer see a mix of old
   and new inputs, are up to date inside `batch`, and run once instead of twice
@@ -51,8 +53,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   restore the position. Turn it off with `Router::scroll_on_navigate(false)`.
 - A click on a link to the current URL no longer adds a history entry.
 
+### Deprecated
+
+- Two or more props on a component tag whose function has no `#[component]`.
+  They are positional, so swapped props go unnoticed. See `docs/migration.md`.
+
 ### Added
 
+- `#[component]` gives component functions named props. `view!` matches them
+  by name in any order and reports unknown, missing and repeated props at the
+  prop, with a suggestion for typos. `#[prop(default)]`,
+  `#[prop(default = expr)]` and `#[prop(optional)]` let a prop be left out,
+  `#[prop(into)]` converts it. The tag still compiles to a plain function call.
+  See `docs/syntax.md`.
+- `View` implements `Default` (`View::Empty`).
 - `Signal::is_alive()` tells whether a signal was freed, for example after an
   `.await`.
 - `nav_link_prefix` stays active below its target, `query_all` returns repeated

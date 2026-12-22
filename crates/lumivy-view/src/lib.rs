@@ -62,9 +62,29 @@ pub use view::{fragment, static_text, text, Element, View};
 pub use virtual_list::{virtual_list, virtual_range, VirtualRange};
 
 #[doc(hidden)]
+pub use lumivy_macros::__component_call;
+#[doc(hidden)]
 pub use lumivy_macros::__view_impl;
+#[doc(inline)]
+pub use lumivy_macros::component;
 #[doc(hidden)]
 pub use lumivy_macros::lazy as __lazy_attr;
+
+/// Calls a component without `#[component]`: props in written order, then
+/// the children. See `emit_component` in `lumivy-template`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __positional_call {
+    ($krate:tt $path:tt $props:tt [empty] $wrap:tt) => {
+        $crate::__positional_call! { $krate $path $props [($crate::View::Empty)] $wrap }
+    };
+    ($krate:tt ($($path:tt)*) { $($name:tt ($($value:tt)*))* } [$(($($children:tt)*))?] ()) => {
+        $($path)*($($($value)*,)* $($($children)*)?)
+    };
+    ($krate:tt $path:tt $props:tt $children:tt ($($wrap:tt)+)) => {
+        $($wrap)+($crate::__positional_call! { $krate $path $props $children () })
+    };
+}
 
 /// Declarative HTML-like syntax expanding directly to [`View`] trees.
 #[macro_export]

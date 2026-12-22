@@ -24,7 +24,7 @@ struct LazyFn {
     body: Group,
 }
 
-type Fail = (String, Span);
+pub(crate) type Fail = (String, Span);
 
 fn parse(attr: TokenStream, item: TokenStream) -> Result<LazyFn, Fail> {
     let chunk_attr = match attr.into_iter().collect::<Vec<_>>().as_slice() {
@@ -121,7 +121,7 @@ fn parse(attr: TokenStream, item: TokenStream) -> Result<LazyFn, Fail> {
     })
 }
 
-fn span_of(t: Option<&TokenTree>) -> Span {
+pub(crate) fn span_of(t: Option<&TokenTree>) -> Span {
     t.map_or_else(Span::call_site, TokenTree::span)
 }
 
@@ -261,11 +261,11 @@ fn arrow() -> [TokenTree; 2] {
     ]
 }
 
-fn comma() -> TokenTree {
+pub(crate) fn comma() -> TokenTree {
     TokenTree::Punct(Punct::new(',', Spacing::Alone))
 }
 
-fn path(segments: &[&str]) -> TokenStream {
+pub(crate) fn path(segments: &[&str]) -> TokenStream {
     let mut out = TokenStream::new();
     for s in segments {
         out.extend([
@@ -294,17 +294,21 @@ fn attr_inline_always() -> TokenStream {
     out
 }
 
-fn error(msg: &str, span: Span) -> TokenStream {
-    let mut lit = proc_macro::Literal::string(msg);
-    lit.set_span(span);
+pub(crate) fn error(msg: &str, span: Span) -> TokenStream {
     let mut out = path(&["core", "compile_error"]);
     out.extend([
         TokenTree::Punct(Punct::new('!', Spacing::Alone)),
         TokenTree::Group(Group::new(
             Delimiter::Parenthesis,
-            TokenStream::from(TokenTree::Literal(lit)),
+            TokenStream::from(TokenTree::Literal(proc_macro::Literal::string(msg))),
         )),
         TokenTree::Punct(Punct::new(';', Spacing::Alone)),
     ]);
-    out
+    // rustc reports the span of the whole call, not of the message.
+    out.into_iter()
+        .map(|mut t| {
+            t.set_span(span);
+            t
+        })
+        .collect()
 }
