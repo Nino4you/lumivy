@@ -7,7 +7,8 @@
 //! `{"err":..}`; all types implement [`Transfer`].
 //!
 //! On the server, collect the routes in [`ServerFns`] and pass matching
-//! requests to [`ServerFns::call`]. Any HTTP stack works.
+//! requests to [`ServerFns::respond`]. Any HTTP stack works. The functions
+//! read headers and cookies from [`context`].
 //!
 //! ```rust
 //! use lumivy::server::{ServerFnError, ServerFns};
@@ -26,6 +27,10 @@
 //!     assert_eq!(lumivy::task::block_on(call), r#"{"ok":42}"#);
 //! }
 //! ```
+
+mod context;
+
+pub use context::{context, Cookie, ResponseHead, SameSite, ServerContext};
 
 use crate::Transfer;
 use lumivy_core::transfer::{write_json_str, JsonReader};
@@ -158,6 +163,59 @@ impl ServerFns {
             .find(|r| r.path == path)
             .map(|r| (r.handler)(body))
     }
+
+    /// Answer a request below [`SERVER_FN_PREFIX`] completely. The function
+    /// sees `ctx` as its [`context`], and status, headers and cookies set
+    /// there are part of the response.
+    ///
+    /// Only `POST` with `Content-Type: application/json` is accepted. Forms
+    /// of other sites cannot send that type, so they cannot use the
+    /// visitor's cookies.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn respond(
+        &self,
+        ctx: ServerContext,
+        body: String,
+    ) -> impl Future<Output = ServerFnResponse> + Send + 'static {
+        let json = ctx.header("content-type").is_some_and(|v| {
+            let mime = v.split(';').next().unwrap_or_default();
+            mime.trim().eq_ignore_ascii_case("application/json")
+        });
+        let known = self.routes.iter().find(|r| r.path == ctx.path());
+        let work = match known {
+            None => Err((404, "unknown server function")),
+            Some(_) if ctx.method() != "POST" => Err((405, "server functions need POST")),
+            Some(_) if !json => Err((415, "server functions need application/json")),
+            Some(route) => Ok(ctx.scope((route.handler)(body))),
+        };
+        async move {
+            let (status, mime, body) = match work {
+                Ok(reply) => (200, "application/json", reply.await),
+                Err((status, text)) => (status, "text/plain; charset=utf-8", text.into()),
+            };
+            let head = ctx.take_response();
+            let mut headers = head.headers;
+            headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+            headers.push(("content-type".into(), mime.into()));
+            if status == 405 {
+                headers.push(("allow".into(), "POST".into()));
+            }
+            ServerFnResponse {
+                status: head.status.unwrap_or(status),
+                headers,
+                body,
+            }
+        }
+    }
+}
+
+/// The HTTP response of [`ServerFns::respond`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ServerFnResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
 }
 
 #[doc(hidden)]
@@ -170,6 +228,9 @@ pub fn __write_arg<T: Transfer>(out: &mut String, name: &str, value: &T) {
 
 #[doc(hidden)]
 pub fn __bad_args<T: Transfer, E: Transfer + From<ServerFnError>>() -> String {
+    if let Some(ctx) = ServerContext::current() {
+        let _ = ctx.set_status(400);
+    }
     let error = ServerFnError::with_kind(ServerFnErrorKind::InvalidArguments, "invalid arguments");
     Result::<T, E>::Err(error.into()).to_transfer()
 }

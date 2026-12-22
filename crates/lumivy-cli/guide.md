@@ -413,7 +413,9 @@ fn main() {
 
 Native builds keep the body; `wasm32` builds send a `POST` to the
 function's `PATH`. On the server pass `POST /_lumivy/fn/*` requests to
-`ServerFns::call`. Arguments and results implement `Transfer`; derive it
+`ServerFns::respond` with a `ServerContext`. Inside the function
+`lumivy::server::context()?` reads headers and cookies (`ctx.cookie("session")`)
+and sets status and cookies (`ctx.set_cookie(Cookie::new("session", token))?`). Arguments and results implement `Transfer`; derive it
 with `transfer!(Entry { id, name })` or
 `transfer!(enum SaveError { Taken, TooLong { max }, Call(message) })`. A
 function may return its own error type if it also implements
