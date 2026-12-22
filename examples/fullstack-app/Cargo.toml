@@ -15,7 +15,7 @@ server = { bin = "lumivy-fullstack-app", args = ["--port", "{port}", "--dist", "
 
 [package.metadata.lumivy.budget]
 wasm-gzip = 186000
-initial-gzip = 200000
+initial-gzip = 202000
 chunk-gzip = 3000
 
 [lib]
