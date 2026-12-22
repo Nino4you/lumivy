@@ -218,7 +218,7 @@ fn unreadable(path: &str, status: u16) -> ServerFnError {
 ///
 /// The function must be `async` and return `Result<T, E>`. Every argument,
 /// `T` and `E` must implement [`Transfer`], and `E` also
-/// `From<ServerFnError>`. [`ServerFnError`](server::ServerFnError) itself is
+/// `From<ServerFnError>`. [`ServerFnError`](crate::server::ServerFnError) itself is
 /// the simplest `E`. The body only compiles on native targets; in the browser the same signature sends a
 /// request. The macro also defines a module with the function's name that
 /// holds `PATH` and, on native targets, `route()`.
