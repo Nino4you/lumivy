@@ -67,6 +67,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `#[prop(into)]` converts it. The tag still compiles to a plain function call.
   See `docs/syntax.md`.
 - `View` implements `Default` (`View::Empty`).
+- `server_fn!` functions can return their own error type. It implements
+  `Transfer` and `From<ServerFnError>`, and the browser gets the same variant.
+- `ServerFnError::kind()` tells network failures, HTTP errors, unreadable
+  arguments or replies and errors of the function apart. `ServerFnError` has a
+  private field now, so build it with `new` or `with_kind`.
+- `transfer!` supports enum variants with one value or named fields.
 - `Signal::is_alive()` tells whether a signal was freed, for example after an
   `.await`.
 - `nav_link_prefix` stays active below its target, `query_all` returns repeated

@@ -418,7 +418,10 @@ fn main() {
 Native builds keep the body; `wasm32` builds send a `POST` to the
 function's `PATH`. On the server pass `POST /_lumivy/fn/*` requests to
 `ServerFns::call`. Arguments and results implement `Transfer`; derive it
-for structs with `transfer!(Entry { id, name })`. In the browser run calls
+with `transfer!(Entry { id, name })` or
+`transfer!(enum SaveError { Taken, TooLong { max }, Call(message) })`. A
+function may return its own error type if it also implements
+`From<ServerFnError>`. In the browser run calls
 with `lumivy::spawn_local(async move { ... })`.
 
 ## streaming
