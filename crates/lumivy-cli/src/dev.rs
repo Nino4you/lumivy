@@ -712,7 +712,9 @@ pub(crate) fn cmd_dev(opts: BuildOpts, flags: DevFlags) -> Result<(), String> {
     let manifest = resolve_manifest(&opts)?;
     let cfg = DevConfig::load(&manifest, &flags)?;
     let bus = Arc::new(ReloadBus::new(1));
-    let first = build_watched(&opts, &manifest, true, Some(&mut || false));
+    // Fullstack mode adds the snippet to every page it passes on.
+    let snippet = cfg.server.is_none();
+    let first = build_watched(&opts, &manifest, snippet, Some(&mut || false));
     let dist_dir = match first {
         Ok(bundle) => bundle.dir,
         Err(BuildFailure::Superseded) => unreachable!("first build is never stale"),
@@ -1010,7 +1012,9 @@ impl Watch {
     }
 
     fn build_client(&self) -> Step {
-        match self.watched(|stale| build_watched(&self.opts, &self.manifest, true, Some(stale))) {
+        let snippet = self.app.is_none();
+        match self.watched(|stale| build_watched(&self.opts, &self.manifest, snippet, Some(stale)))
+        {
             Ok(_) => Step::Done,
             Err(step) => step,
         }

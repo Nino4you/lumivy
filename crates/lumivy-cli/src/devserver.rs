@@ -102,8 +102,8 @@ const RESP_HEAD_MAX: usize = 64 * 1024;
 
 /// Copies the response head and the start of the body from `up` to `client`,
 /// putting `snippet` right after `<head ...>` of an HTML page. Content-Length
-/// is adjusted; chunked responses pass through unchanged. The caller copies
-/// the rest.
+/// is adjusted. In a chunked response the tag has to be in the first chunk.
+/// The caller copies the rest.
 pub(crate) fn pipe_head_with_snippet(
     up: &mut TcpStream,
     client: &mut TcpStream,
@@ -135,7 +135,7 @@ pub(crate) fn pipe_head_with_snippet(
     let chunked = lower
         .lines()
         .any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked"));
-    if !html || chunked {
+    if !html {
         return client.write_all(&buf);
     }
     let mut body = buf[head_end..].to_vec();
@@ -174,9 +174,36 @@ pub(crate) fn pipe_head_with_snippet(
     }
     out.push_str("\r\n");
     client.write_all(out.as_bytes())?;
+    if chunked {
+        let Some((start, size)) = first_chunk(&body) else {
+            return client.write_all(&body);
+        };
+        // The tag may only be complete in a later chunk.
+        if at < start || at > start + size {
+            return client.write_all(&body);
+        }
+        // Split the chunk in two and put the snippet between them as its own.
+        let (before, after) = (at - start, start + size - at);
+        write!(client, "{before:x}\r\n")?;
+        client.write_all(&body[start..at])?;
+        write!(client, "\r\n{:x}\r\n{snippet}", snippet.len())?;
+        // A chunk of size 0 would end the response.
+        if after > 0 {
+            write!(client, "\r\n{after:x}\r\n")?;
+        }
+        return client.write_all(&body[at..]);
+    }
     client.write_all(&body[..at])?;
     client.write_all(snippet.as_bytes())?;
     client.write_all(&body[at..])
+}
+
+/// Start and size of the data in the first chunk of a chunked body.
+fn first_chunk(body: &[u8]) -> Option<(usize, usize)> {
+    let line = body.windows(2).position(|w| w == b"\r\n")?;
+    let size = std::str::from_utf8(&body[..line]).ok()?;
+    let size = size.split(';').next().unwrap_or_default().trim();
+    Some((line + 2, usize::from_str_radix(size, 16).ok()?))
 }
 
 /// Byte offset just after the `>` of the `<head>` start tag.
@@ -240,7 +267,28 @@ mod tests {
         );
         let json = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"head\":1}";
         assert_eq!(roundtrip(json), json);
-        let chunked = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n<head>\r\n0\r\n\r\n";
-        assert_eq!(roundtrip(chunked), chunked);
+    }
+
+    #[test]
+    fn injects_into_chunked_html() {
+        let head =
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for (body, want) in [
+            (
+                "a\r\n<head><p>x\r\n0\r\n\r\n",
+                "6\r\n<head>\r\n3\r\n<s>\r\n4\r\n<p>x\r\n0\r\n\r\n",
+            ),
+            (
+                "6;x=1\r\n<head>\r\n0\r\n\r\n",
+                "6\r\n<head>\r\n3\r\n<s>\r\n0\r\n\r\n",
+            ),
+            (
+                "1\r\nx\r\n6\r\n<head>\r\n0\r\n\r\n",
+                "1\r\nx\r\n6\r\n<head>\r\n0\r\n\r\n",
+            ),
+        ] {
+            let got = roundtrip(format!("{head}{body}").as_bytes());
+            assert_eq!(String::from_utf8(got).unwrap(), format!("{head}{want}"));
+        }
     }
 }

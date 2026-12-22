@@ -152,9 +152,10 @@ cargo run --manifest-path examples/fullstack-app/Cargo.toml -- --port 8090
 | `lumivy-a11y` | Optional headless accessibility state machines (dialog, tabs, menu) |
 | `lumivy-cli` | Zero-dependency Rust CLI (`new`, `templates`, `guide`, `doctor`, `check`, `dev`, `build`) |
 | `lumivy` | Facade re-exporting the crates above |
+| `lumivy-axum` | Optional axum adapter: streamed pages, server functions, files |
 | `examples/demo` | Counter demo (native SSR + WASM) |
 | `examples/todo-app` | Todo demo with two-way bound input & keyed list |
-| `examples/fullstack-app` | Fullstack SSR HTTP server + WASM cursor `hydrate()`, `SsrData` transfer, Auth-Guard, Resource, Portal |
+| `examples/fullstack-app` | Fullstack SSR server on axum + WASM cursor `hydrate()`, `SsrData` transfer, Auth-Guard, Resource, Portal |
 | `examples/dom-bench` | Browser DOM benchmark (`create_1k`, `create_10k`, `update_every_10th`, `select_row`, `swap_rows`, `remove_row`) |
 
 ## Status

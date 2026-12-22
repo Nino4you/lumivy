@@ -853,6 +853,10 @@ def hydrate(page, dist):
         assert not any(u.endswith("::list_entries") for u in calls), calls
         assert page.locator("template[data-lumivy-chunk]").count() == 0
         assert page.locator(".loading").count() == 0
+        # The server function set a cookie, the next page render read it.
+        cookie = next(c for c in page.context.cookies() if c["name"] == "name")
+        assert cookie["httpOnly"] and cookie["value"] == "Browser", cookie
+        expect(page.locator("#gb-name")).to_have_value("Browser")
         page.locator("#gb-name").fill("Zweiter")
         page.locator("#gb-message").fill("Nach der Hydration")
         page.get_by_role("button", name="Eintragen").click()

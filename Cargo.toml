@@ -11,6 +11,7 @@ members = [
     "crates/lumivy-a11y",
     "crates/lumivy-cli",
     "crates/lumivy",
+    "crates/lumivy-axum",
     "examples/demo",
 ]
 

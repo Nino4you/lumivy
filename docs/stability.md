@@ -69,6 +69,11 @@ change, and what has to happen before 1.0 freezes the API.
 | Provisional | `testing::mount`, `TestMount`, `DomOps`, `assert_updates!` — new in 0.4 |
 | Provisional | `lens` (feature `lens`): `trace`, `Trace`, `TraceEvent`, `Origin`, `RunKind`, `with_binding_origin`, `Element::origin`, `TestMount::trace` — new in 0.4 |
 
+### `lumivy-axum`
+
+`LumivyApp` and `extension` are provisional, new after 0.4. The crate follows
+axum: a new major version of axum is a breaking change here.
+
 ### `lumivy-i18n`, `lumivy-a11y`, `lumivy-cli`
 
 `I18n`, `Locale` and the a11y state machines (`DialogFocus`, `TabsState`,

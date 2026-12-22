@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A form field created inside a `show` branch or list row leaves its `Form`
   when the branch or row is removed. Only fields on the page count for
   `is_valid()` and `submit()`.
+- `lumivy dev` also adds its reload script to chunked pages of an app server,
+  and only once.
 - `lumivy build` counts only snippets the page really imports as `initial`
   and marks the others as not loaded.
 - **Behavior change:** `portal` renders nothing in SSR. Before, the content
@@ -53,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New crate `lumivy-axum`: `LumivyApp` turns an app into an axum router that
+  streams pages, answers server functions and serves the files of
+  `lumivy build`. See `docs/axum.md`.
 - `lumivy::server::context()` gives server functions the request: headers,
   cookies and values shared for the request. They can set status, headers and
   cookies (`Cookie`). Pages read it with `ServerContext::current()` during SSR

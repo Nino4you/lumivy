@@ -22,6 +22,8 @@ input{font:inherit;padding:.55rem .8rem;border:1px solid var(--border);border-ra
 button{font:inherit;padding:.5rem .95rem;border-radius:.5rem;border:1px solid var(--border);background:var(--card);color:var(--fg);cursor:pointer}
 button.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
 .err{padding:.75rem;border-radius:.5rem;border:1px solid #ef4444;color:#ef4444}
+.entries{margin:0;padding-left:1.2rem;display:grid;gap:.35rem}
+label{display:grid;gap:.3rem}
 .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:1rem;z-index:50}
 .modal-card{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:.75rem;padding:1.25rem;max-width:24rem;width:100%;display:grid;gap:.75rem}
 </style>
@@ -30,7 +32,7 @@ button.primary{background:var(--accent);color:var(--accent-fg);border-color:tran
 <div id="app"></div>
 <div id="modal-root"></div>
 <script type="module">
-import init from "./lumivy_fullstack_app.js";
+import init from "/lumivy_fullstack_app.js";
 init();
 </script>
 </body>

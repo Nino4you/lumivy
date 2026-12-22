@@ -172,6 +172,25 @@ impl TaskHandle {
     }
 }
 
+/// Abort every task of this thread. For servers that reuse a thread for the
+/// next page.
+#[doc(hidden)]
+pub fn __abort_all() {
+    let tasks: Vec<TaskHandle> = EXEC
+        .try_with(|ex| {
+            let slots = ex.slots.borrow();
+            let handle = |(idx, slot): (usize, &Slot)| TaskHandle {
+                idx: idx as u32,
+                gen: slot.gen(),
+            };
+            slots.iter().enumerate().map(handle).collect()
+        })
+        .unwrap_or_default();
+    for task in tasks {
+        task.abort();
+    }
+}
+
 /// Install the function that arranges a later call to [`run_until_stalled`]
 /// after a task is woken (e.g. a browser microtask).
 pub fn set_scheduler(f: fn()) {

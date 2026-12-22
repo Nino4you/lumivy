@@ -13,6 +13,8 @@
 - [Signals, scopes and resources](docs/reactivity.md)
 - [Views and server rendering](docs/views.md)
 - [Async SSR streaming](docs/streaming.md)
+- [Server functions, cookies and data transfer](docs/server-functions.md)
+- [Serving with axum](docs/axum.md)
 - [Routing and navigation](docs/routing.md)
 - [WASM and hydration](docs/wasm-and-hydration.md)
 - [Internationalization](docs/i18n.md)
