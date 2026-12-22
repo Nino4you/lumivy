@@ -81,7 +81,11 @@ impl Report {
                 quote(check.name),
                 check.ok,
                 quote(&check.output),
-                diagnostics(&check.output)
+                if check.findings.is_empty() {
+                    diagnostics(&check.output)
+                } else {
+                    check.findings.join(",")
+                }
             )
             .unwrap();
         }
@@ -107,6 +111,8 @@ pub struct Check {
     pub name: &'static str,
     pub ok: bool,
     pub output: String,
+    /// Lens Doctor findings, each a diagnostic in JSON.
+    pub findings: Vec<String>,
 }
 
 impl Check {

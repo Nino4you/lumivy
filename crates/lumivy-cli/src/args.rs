@@ -19,6 +19,8 @@ pub(crate) enum Cmd {
     Check {
         build: BuildOpts,
         wasm: bool,
+        /// Run the tests with Lens Doctor.
+        doctor: bool,
     },
     Build(BuildOpts),
     Release {
@@ -43,6 +45,8 @@ pub(crate) struct BuildOpts {
     pub(crate) split: bool,
     /// Put a content hash into the names of the main JS and WASM files.
     pub(crate) hash: bool,
+    /// Build with the `lens` feature (`lumivy dev --lens`).
+    pub(crate) lens: bool,
 }
 
 pub(crate) fn help() -> String {
@@ -54,7 +58,8 @@ pub(crate) fn help() -> String {
   lumivy guide [topic]                     List topics or read an offline recipe
   lumivy guide --search <term>             Find recipes mentioning a symbol or phrase
   lumivy doctor [--wasm]                   Check tools and optional browser prerequisites
-  lumivy check [PROJECT] [--wasm]          Run native tests, optionally check the WASM lib
+  lumivy check [PROJECT] [--wasm] [--doctor]  Run native tests, optionally check the WASM lib
+                                           and look for reactivity mistakes (Lens Doctor)
   lumivy build [PROJECT] [OPTIONS]         Build a WASM + wasm-bindgen bundle, report sizes
   lumivy release [--dry-run]               Publish crates in dependency order after approval
   lumivy dev [PROJECT] [OPTIONS] [DEV OPTIONS]  Watch and serve on localhost
@@ -79,6 +84,7 @@ OPTIONS
   -V, --version           Show version
 
 DEV OPTIONS (override [package.metadata.lumivy.dev] in Cargo.toml)
+  --lens                  Show Lumivy Lens and Lens Doctor in the page
   --port <port>           HTTP port (default 8080, 0 selects a free port)
   --host <addr>           Listen address (default 127.0.0.1, 0.0.0.0 for the LAN)
   --open                  Open the browser once serving
@@ -125,9 +131,10 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Cmd, String> {
         },
         "check" => {
             let wasm = args.iter().any(|s| s == "--wasm");
+            let doctor = args.iter().any(|s| s == "--doctor");
             let project: Vec<_> = args[1..]
                 .iter()
-                .filter(|s| *s != "--wasm")
+                .filter(|s| *s != "--wasm" && *s != "--doctor")
                 .cloned()
                 .collect();
             let build = parse_build_opts(&project)?;
@@ -138,9 +145,16 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Cmd, String> {
                 || build.hash
                 || build.out_dir.is_some()
             {
-                return Err("check accepts --example or --manifest-path, --wasm and --json".into());
+                return Err(
+                    "check accepts --example or --manifest-path, --wasm, --doctor and --json"
+                        .into(),
+                );
             }
-            Ok(Cmd::Check { build, wasm })
+            Ok(Cmd::Check {
+                build,
+                wasm,
+                doctor,
+            })
         }
         "new" => {
             let mut dir: Option<PathBuf> = None;
@@ -180,7 +194,12 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Cmd, String> {
         "build" => Ok(Cmd::Build(parse_build_opts(&args[1..])?)),
         "dev" => {
             let (dev, rest) = parse_dev_flags(&args[1..])?;
-            let build = parse_build_opts(&rest)?;
+            let lens = rest.iter().any(|s| s == "--lens");
+            let rest: Vec<_> = rest.into_iter().filter(|s| s != "--lens").collect();
+            let build = BuildOpts {
+                lens,
+                ..parse_build_opts(&rest)?
+            };
             if build.hash {
                 return Err("--hash is for `lumivy build` only".into());
             }
@@ -239,6 +258,7 @@ fn parse_build_opts(args: &[String]) -> Result<BuildOpts, String> {
         breakdown: false,
         split: false,
         hash: false,
+        lens: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -310,6 +330,7 @@ mod tests {
                 breakdown: false,
                 split: false,
                 hash: false,
+                lens: false,
             })
         );
         assert_eq!(
@@ -324,6 +345,7 @@ mod tests {
                     breakdown: false,
                     split: false,
                     hash: false,
+                    lens: false,
                 },
                 dev: DevFlags {
                     port: Some(9090),
@@ -360,6 +382,22 @@ mod tests {
             Cmd::Build(BuildOpts { hash: true, .. })
         ));
         assert!(parse_args(&s(&["dev", "--hash"])).is_err());
+        assert!(matches!(
+            parse_args(&s(&["dev", "--lens"])).unwrap(),
+            Cmd::Dev {
+                build: BuildOpts { lens: true, .. },
+                ..
+            }
+        ));
+        assert!(parse_args(&s(&["build", "--lens"])).is_err());
+        assert!(matches!(
+            parse_args(&s(&["check", "--doctor"])).unwrap(),
+            Cmd::Check {
+                doctor: true,
+                wasm: false,
+                ..
+            }
+        ));
         assert!(parse_args(&s(&["unknown"])).is_err());
     }
 }

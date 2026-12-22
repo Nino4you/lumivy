@@ -29,7 +29,7 @@
 
 use crate::router::Router;
 use crate::Params;
-use lumivy_core::{untrack, Computed};
+use lumivy_core::{__building, untrack, Computed};
 use lumivy_view::{dyn_view, View};
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -262,7 +262,7 @@ fn level(table: Rc<Table>, active: Active, depth: usize) -> View {
     });
     dyn_view(move || {
         let k = key.get();
-        untrack(|| match k {
+        let page = || match k {
             LevelKey::None if depth == 0 => table.fallback.as_ref().map_or(View::Empty, |f| f()),
             LevelKey::None => View::Empty,
             LevelKey::Page(page, params) => match table.pages[page].1.get(depth).map(|e| &**e) {
@@ -290,7 +290,8 @@ fn level(table: Rc<Table>, active: Active, depth: usize) -> View {
                     _ => View::Empty,
                 }
             }
-        })
+        };
+        untrack(|| __building(page))
     })
 }
 

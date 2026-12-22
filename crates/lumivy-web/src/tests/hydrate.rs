@@ -296,6 +296,59 @@ fn lens_hydration_report_accumulates_across_islands() {
     scope.dispose();
 }
 
+#[cfg(feature = "lens")]
+#[test]
+fn lens_doctor_names_the_element_hydration_could_not_adopt() {
+    use lumivy_core::lens::{doctor, with_binding_origin, Origin};
+    let (dom, root) = MockDom::new();
+    let ssr = dom.alloc_el("div".into());
+    dom.append_to_root(&root, vec![ssr]);
+    let mut p = lumivy_view::el("p").build();
+    if let View::Element(e) = &mut p {
+        e.origin = Some(Origin::new("src/app.rs", 7, 5));
+    }
+    // An empty text leaves nothing in the HTML and is no mistake.
+    let empty = signal(String::new());
+    // Neighboring texts arrive as one node: only the first one is missing.
+    let missing = View::Fragment(vec![
+        p,
+        View::Dynamic(empty),
+        View::StaticText("end"),
+        View::StaticText("."),
+    ]);
+    let scope = Scope::new();
+    let mut cursor = dom.first_child(&root);
+    let ((), report) = doctor::check(|| {
+        with_binding_origin(Some(Origin::new("src/app.rs", 3, 1)), || {
+            scope.run(|| {
+                let _ = hydrate_view(&dom, &missing, &root, &mut cursor, scope);
+            });
+        });
+    });
+    let found: Vec<_> = report
+        .findings()
+        .iter()
+        .map(|f| (f.code(), f.origin().line(), f.message()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                doctor::Code::HydrationMismatch,
+                7,
+                "hydration found something else instead of p"
+            ),
+            (
+                doctor::Code::HydrationMismatch,
+                3,
+                "hydration found nothing where text belongs"
+            ),
+        ],
+        "{report}"
+    );
+    scope.dispose();
+}
+
 #[test]
 fn a_portal_leaves_the_nodes_around_it_reusable() {
     let clicks = signal(0u32);

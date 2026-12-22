@@ -455,6 +455,8 @@ fn hydrate_one(i: u32) -> u32 {
         ]));
         return UNKNOWN;
     };
+    #[cfg(feature = "lens")]
+    super::lens_overlay::watch();
     let root = Mount::root();
     let bad_props = || {
         li_warn(&lumivy_core::__concat_string(&[
@@ -467,7 +469,9 @@ fn hydrate_one(i: u32) -> u32 {
     };
     match build {
         IslandFn::Now(f) => {
-            let view = root.scope.run(|| state.run(|| f(props)));
+            let view = root
+                .scope
+                .run(|| state.run(|| lumivy_core::__building(|| f(props))));
             let Some(view) = view else {
                 return bad_props();
             };
@@ -476,7 +480,9 @@ fn hydrate_one(i: u32) -> u32 {
             HYDRATED
         }
         IslandFn::Later(f) => {
-            let fut = root.scope.run(|| state.run(|| f(props)));
+            let fut = root
+                .scope
+                .run(|| state.run(|| lumivy_core::__building(|| f(props))));
             let Some(fut) = fut else {
                 return bad_props();
             };

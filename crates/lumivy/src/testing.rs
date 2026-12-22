@@ -289,14 +289,53 @@ pub fn keydown(view: &View, id: &str, key: &str) -> Result<(), String> {
 /// mounted: handlers, dynamic branches and list rows keep their state
 /// between calls, as in the browser. Drop the handle to dispose the view.
 pub fn mount(view: &View) -> TestMount {
+    #[cfg(feature = "lens")]
+    let doctor = DoctorFile::open();
     TestMount {
         inner: NativeMount::new(view),
+        #[cfg(feature = "lens")]
+        _doctor: doctor,
+    }
+}
+
+/// Collects what Lens Doctor finds while a view is mounted and appends it to
+/// the file named by `LUMIVY_DOCTOR_OUT`, for `lumivy check --doctor`.
+#[cfg(feature = "lens")]
+struct DoctorFile {
+    session: crate::lens::doctor::Session,
+    path: std::ffi::OsString,
+}
+
+#[cfg(feature = "lens")]
+impl DoctorFile {
+    fn open() -> Option<Self> {
+        let path = std::env::var_os("LUMIVY_DOCTOR_OUT")?;
+        let session = crate::lens::doctor::Session::start();
+        Some(Self { session, path })
+    }
+}
+
+#[cfg(feature = "lens")]
+impl Drop for DoctorFile {
+    fn drop(&mut self) {
+        use std::io::Write as _;
+        // One line per mount, written at once: tests run in parallel.
+        let line = self.session.report().to_json() + "\n";
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path);
+        if let Err(e) = file.and_then(|mut f| f.write_all(line.as_bytes())) {
+            eprintln!("lens doctor cannot write {:?}: {e}", self.path);
+        }
     }
 }
 
 /// A view mounted by [`mount`].
 pub struct TestMount {
     inner: NativeMount,
+    #[cfg(feature = "lens")]
+    _doctor: Option<DoctorFile>,
 }
 
 impl TestMount {

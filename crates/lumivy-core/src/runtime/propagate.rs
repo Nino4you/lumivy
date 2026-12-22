@@ -435,11 +435,15 @@ impl Runtime {
             #[inline(always)]
             fn drop(&mut self) {
                 self.0.state.set(0);
+                #[cfg(feature = "lens")]
+                crate::lens::watch::update_end();
             }
         }
         debug_assert_eq!(self.state.get(), 0);
         self.state.set(STATE_FLUSHING);
         let _flushing = Flushing(self);
+        #[cfg(feature = "lens")]
+        crate::lens::watch::update_start();
         let _context = self.save_context();
         if let Some(idx) = first {
             self.exec_now(idx);

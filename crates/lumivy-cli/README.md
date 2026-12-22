@@ -27,6 +27,7 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130
 lumivy doctor --wasm
 lumivy check --wasm
+lumivy check --doctor
 lumivy build --release --json
 lumivy dev --port 8080 --open --proxy /api=http://127.0.0.1:3000
 ```

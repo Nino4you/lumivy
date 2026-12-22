@@ -7,6 +7,7 @@ mod demangle;
 mod dev;
 mod devconfig;
 mod devserver;
+mod findings;
 mod guide;
 mod gzip;
 mod hot;
@@ -46,7 +47,11 @@ fn run(args: &[String], json: bool) -> Result<Report, String> {
         }
         Cmd::Guide(query) => guide::run(query, json),
         Cmd::Doctor { wasm } => Ok(check::doctor(wasm, json)),
-        Cmd::Check { build, wasm } => check::run(&resolve_manifest(&build)?, wasm, json),
+        Cmd::Check {
+            build,
+            wasm,
+            doctor,
+        } => check::run(&resolve_manifest(&build)?, wasm, doctor, json),
         Cmd::Templates => {
             let names = scaffold::names();
             if !json {

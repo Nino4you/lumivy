@@ -5,8 +5,9 @@
 //! With `lens`, [`signal`](crate::signal), [`Effect`](crate::Effect) and
 //! [`Computed`](crate::Computed) remember the source location that created
 //! them. [`trace`] records which signals changed and which effects and
-//! computeds ran while a closure executes. Outside a trace, the only cost
-//! is one thread-local flag check per signal write and per run.
+//! computeds ran while a closure executes. [`doctor`] looks at the
+//! same work and reports mistakes. Outside of both, the cost is a few
+//! thread-local flag checks per read, write and run.
 //!
 //! ```rust
 //! use lumivy_core::{effect, lens, signal};
@@ -20,6 +21,11 @@
 //! assert_eq!(trace.runs().count(), 1);
 //! assert!(trace.to_json().contains("\"kind\":\"effect\""));
 //! ```
+//!
+//! [`doctor`] goes one step further and tells what is wrong with that work.
+
+pub mod doctor;
+pub(crate) mod watch;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -188,7 +194,13 @@ fn push_origin(out: &mut String, origin: Option<Origin>) {
         return;
     };
     out.push('"');
-    for c in o.file().chars() {
+    push_escaped(out, o.file());
+    out.push_str(&format!(":{}:{}\"", o.line(), o.column()));
+}
+
+/// `text` as the inside of a JSON string.
+fn push_escaped(out: &mut String, text: &str) {
+    for c in text.chars() {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -196,7 +208,26 @@ fn push_origin(out: &mut String, origin: Option<Origin>) {
             c => out.push(c),
         }
     }
-    out.push_str(&format!(":{}:{}\"", o.line(), o.column()));
+}
+
+/// Whether `file` belongs to a Lumivy crate, in a checkout or a registry.
+fn is_internal(file: &str) -> bool {
+    own_crate(file).is_some()
+}
+
+/// Folder name of the Lumivy crate whose source `file` is.
+fn own_crate(file: &str) -> Option<&str> {
+    const HERE: &str = file!();
+    let crates = HERE.get(..HERE.rfind("lumivy-core")?)?;
+    let mut parts = file.strip_prefix(crates)?.split(['/', '\\']);
+    let dir = parts.next()?;
+    let ours = dir == "lumivy" || dir.starts_with("lumivy-");
+    (ours && parts.next() == Some("src")).then_some(dir)
+}
+
+/// Creation site of the signal stored at `addr`.
+fn origin_of(addr: usize) -> Option<Origin> {
+    SIGNALS.with(|s| s.borrow().get(&addr).copied())
 }
 
 /// Diagnostics collected while hydrating a page.
@@ -276,6 +307,7 @@ pub fn record_hydration_unexpected() {
 
 #[doc(hidden)]
 pub fn record_hydration_signal_mismatch(origin: Origin) {
+    watch::signal_not_restored(origin);
     let text = origin.to_string();
     HYDRATION.with(|report| {
         let mut report = report.borrow_mut();
@@ -283,6 +315,43 @@ pub fn record_hydration_signal_mismatch(origin: Origin) {
             report.signal_mismatches.push(text);
         }
     });
+}
+
+/// Hydration could not adopt a node for `what`. Without an origin of its own
+/// it is reported at the enclosing element.
+#[doc(hidden)]
+pub fn record_hydration_miss(origin: Option<Origin>, what: &str, found_other: bool) {
+    if found_other {
+        record_hydration_replaced();
+    } else {
+        record_hydration_unexpected();
+    }
+    if let Some(at) = origin.or_else(|| BINDING.with(Cell::get)) {
+        watch::hydration(at, what, found_other);
+    }
+}
+
+/// A list compared all its keys and found no difference. `cloned` tells that
+/// its rows hold copies of the items.
+#[doc(hidden)]
+pub fn record_unchanged_list(list: Origin, rows: usize, cloned: bool) {
+    watch::list_unchanged(list, rows, cloned);
+}
+
+/// Guard for [`__building`](crate::__building). Effects created by app code
+/// inside a view are its own, not bindings of the element around it.
+pub(crate) fn building() -> impl Drop {
+    struct Building {
+        _binding: watch::Reset<Option<Origin>>,
+        _reads: (watch::Reset<bool>, watch::Reset<u32>),
+    }
+    impl Drop for Building {
+        fn drop(&mut self) {}
+    }
+    Building {
+        _binding: watch::Reset::set(&BINDING, None),
+        _reads: watch::building(),
+    }
 }
 
 thread_local! {
@@ -293,6 +362,7 @@ thread_local! {
     static SIGNALS: RefCell<HashMap<usize, Origin>> = RefCell::new(HashMap::new());
     // Element origin while a renderer wires that element's bindings.
     static BINDING: Cell<Option<Origin>> = const { Cell::new(None) };
+    static NEXT_RUN: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Run `f` with `origin` as the origin of every effect it creates, which
@@ -302,13 +372,7 @@ pub fn with_binding_origin<R>(origin: Option<Origin>, f: impl FnOnce() -> R) -> 
     let Some(origin) = origin else {
         return f();
     };
-    struct Restore(Option<Origin>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            BINDING.with(|b| b.set(self.0));
-        }
-    }
-    let _restore = Restore(BINDING.with(|b| b.replace(Some(origin))));
+    let _restore = watch::Reset::set(&BINDING, Some(origin));
     f()
 }
 
@@ -336,30 +400,45 @@ pub fn trace<R>(f: impl FnOnce() -> R) -> (R, Trace) {
 /// Creation site of the signal stored at `addr`, if `lens` saw it.
 pub(crate) fn signal_created(addr: usize, at: &'static Location<'static>) {
     SIGNALS.with(|s| s.borrow_mut().insert(addr, Origin::from(at)));
+    watch::signal_created(addr);
 }
 
+/// The signal at `addr` changed. `site` is `None` for the value of a computed.
 #[inline]
-pub(crate) fn signal_set(addr: usize) {
+pub(crate) fn signal_set(addr: usize, site: Option<&'static Location<'static>>) {
     if ACTIVE.with(Cell::get) {
-        let origin = SIGNALS.with(|s| s.borrow().get(&addr).copied());
+        let origin = origin_of(addr);
         EVENTS.with(|e| e.borrow_mut().push(TraceEvent::Set { origin }));
     }
+    watch::write(addr, site.map(Origin::from));
 }
 
-/// Wrap an effect or computed body so each run is recorded while tracing.
+/// Wrap an effect or computed body so each run is recorded. `source` is the
+/// signal it is bound to without reading it.
 pub(crate) fn wrap_run<R>(
     kind: RunKind,
     at: &'static Location<'static>,
+    source: Option<usize>,
     mut f: impl FnMut() -> R,
 ) -> impl FnMut() -> R {
     let (kind, origin) = match BINDING.with(Cell::get) {
         Some(o) if kind == RunKind::Effect => (RunKind::Binding, o),
+        // Created by a renderer outside of any element.
+        None if kind == RunKind::Effect
+            && own_crate(at.file()).is_some_and(|c| c.starts_with("lumivy-web")) =>
+        {
+            (RunKind::Binding, Origin::from(at))
+        }
         _ => (kind, Origin::from(at)),
     };
+    let binding = (kind == RunKind::Binding).then_some(origin);
+    let id = NEXT_RUN.with(|n| n.replace(n.get().wrapping_add(1)));
     move || {
+        let _run = watch::run(id, kind, origin, source);
         if ACTIVE.with(Cell::get) {
             EVENTS.with(|e| e.borrow_mut().push(TraceEvent::Run { kind, origin }));
         }
-        f()
+        // What a region builds later still belongs to its element.
+        with_binding_origin(binding, &mut f)
     }
 }

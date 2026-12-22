@@ -9,7 +9,7 @@ use crate::nested::join;
 use crate::route::{specificity_cmp, Route, StackSegs};
 use crate::trie::{RouteTrie, StreamOutcome, MAX_STREAM_PARAMS};
 use crate::Params;
-use lumivy_core::{computed, signal, untrack, Scope, Signal};
+use lumivy_core::{__building, computed, signal, untrack, Scope, Signal};
 use lumivy_view::{dyn_view, el, View};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -548,7 +548,7 @@ pub fn router_view(
     });
     dyn_view(move || {
         page.with(|_| ());
-        let matched = untrack(|| r.resolve_current());
+        let matched = untrack(|| __building(|| r.resolve_current()));
         render(matched)
     })
 }

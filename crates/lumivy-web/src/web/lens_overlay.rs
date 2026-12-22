@@ -2,25 +2,34 @@
 //! element whose DOM changes and counts the changes since the last user
 //! input. It watches the page with a `MutationObserver` and draws
 //! into its own fixed layer, so the renderer and the app's DOM stay
-//! untouched. Alt+Shift+L hides and shows it.
+//! untouched. Alt+Shift+L hides and shows it. Below the counts it lists what
+//! Lens Doctor finds; the console has the full text.
 
+use lumivy_core::lens::doctor;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = "
 let layer = null;
 let panel = null;
+let counts = null;
+let doctor = null;
 let on = true;
 let burst = 0;
 let total = 0;
 let fresh = false;
 let hydration = '';
+let findings = [];
 
 function plural(n) {
     return n + (n === 1 ? ' DOM update' : ' DOM updates');
 }
 
 function label() {
-    panel.textContent = 'Lumivy Lens: ' + plural(burst) + ' since the last input, ' + total + ' total.' + (hydration ? ' Hydration: ' + hydration + '.' : '') + ' Alt+Shift+L hides';
+    const shown = findings.slice(-5);
+    const more = findings.length - shown.length;
+    doctor.style.display = findings.length ? '' : 'none';
+    doctor.textContent = 'Lens Doctor: ' + findings.length + (findings.length === 1 ? ' finding' : ' findings') + ', details in the console' + shown.map((f) => '\\n' + f).join('') + (more ? '\\n(' + more + ' earlier)' : '');
+    counts.textContent = 'Lumivy Lens: ' + plural(burst) + ' since the last input, ' + total + ' total.' + (hydration ? ' Hydration: ' + hydration + '.' : '') + ' Alt+Shift+L hides';
 }
 
 function flash(el) {
@@ -38,6 +47,11 @@ export function lumivy_lens_hydration(text) {
     hydration = text || '';
     if (panel) label();
 }
+export function lumivy_lens_finding(line, text, hint) {
+    findings.push(line);
+    console[hint ? 'info' : 'warn']('[Lens Doctor] ' + text);
+    if (panel) label();
+}
 export function lumivy_lens_overlay() {
     if (layer || typeof MutationObserver === 'undefined') return;
     layer = document.createElement('div');
@@ -45,7 +59,12 @@ export function lumivy_lens_overlay() {
     layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
     panel = document.createElement('div');
     panel.setAttribute('data-lumivy-lens-panel', '');
-    panel.style.cssText = 'position:fixed;right:8px;bottom:8px;font:12px/1.4 ui-monospace,monospace;background:rgba(20,20,20,.85);color:#fff;padding:4px 8px;border-radius:4px;';
+    panel.style.cssText = 'position:fixed;right:8px;bottom:8px;font:12px/1.4 ui-monospace,monospace;background:rgba(20,20,20,.85);color:#fff;padding:4px 8px;border-radius:4px;max-width:min(640px,90vw);';
+    counts = document.createElement('div');
+    doctor = document.createElement('div');
+    doctor.setAttribute('data-lumivy-lens-doctor', '');
+    doctor.style.cssText = 'white-space:pre-wrap;color:#ffd166;margin-top:4px;';
+    panel.append(counts, doctor);
     layer.appendChild(panel);
     document.documentElement.appendChild(layer);
     label();
@@ -88,6 +107,21 @@ export function lumivy_lens_overlay() {
 extern "C" {
     fn lumivy_lens_overlay();
     fn lumivy_lens_hydration(text: &str);
+    fn lumivy_lens_finding(line: &str, text: &str, hint: bool);
+}
+
+/// Start Lens Doctor, once. Called before the first mount or hydration.
+pub(crate) fn watch() {
+    doctor::__watch(|finding| {
+        let line = format!(
+            "{} {} {}",
+            finding.code(),
+            finding.origin(),
+            finding.message()
+        );
+        let hint = finding.severity() == doctor::Severity::Hint;
+        lumivy_lens_finding(&line, &finding.to_string(), hint);
+    });
 }
 
 /// Install the overlay once. Called after the first mount or hydration,

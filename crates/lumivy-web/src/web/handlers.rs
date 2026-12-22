@@ -204,6 +204,8 @@ fn bind_one(i: u32) {
         h_fail(i);
         return;
     };
+    #[cfg(feature = "lens")]
+    super::lens_overlay::watch();
     let root = Mount::root();
     let scope = root.scope;
     let _task = super::stream::spawn_local(async move {

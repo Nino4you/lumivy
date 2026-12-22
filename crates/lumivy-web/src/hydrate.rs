@@ -1,4 +1,5 @@
 use crate::backend::{svg_ns_for, DomBackend, HydrateCursor, KeyMap, NsGuard, RowEntry};
+use crate::origin::{with_element_origin, with_template_origin};
 use crate::reconcile::{reconcile_keyed_rows, ListState};
 use crate::region::{new_region, region_nodes, watch_dynamic, watch_show, Region};
 use lumivy_core::{untrack, Effect, Scope};
@@ -15,16 +16,45 @@ fn lens_reused() {
     lumivy_core::lens::record_hydration_reused();
 }
 
-#[inline]
-fn lens_replaced() {
-    #[cfg(feature = "lens")]
-    lumivy_core::lens::record_hydration_replaced();
+#[cfg(feature = "lens")]
+thread_local! {
+    static AFTER_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether the node hydrated last is a text. Browsers merge neighboring texts
+/// into one node, so the next one finds none of its own. That is expected.
 #[inline]
-fn lens_unexpected() {
+fn lens_after_text(_text: bool) {
     #[cfg(feature = "lens")]
-    lumivy_core::lens::record_hydration_unexpected();
+    AFTER_TEXT.with(|t| t.set(_text));
+}
+
+/// Like [`lens_miss`], for a text.
+#[inline]
+fn lens_text_miss(_other: bool) {
+    #[cfg(feature = "lens")]
+    if !AFTER_TEXT.with(|t| t.replace(true)) {
+        lens_miss(None, "text", _other);
+    } else if _other {
+        lumivy_core::lens::record_hydration_replaced();
+    } else {
+        lumivy_core::lens::record_hydration_unexpected();
+    }
+}
+
+/// No node could be adopted for `what`. `other` tells that a different one is
+/// there.
+#[inline]
+fn lens_miss(_view: Option<&View>, _what: &str, _other: bool) {
+    #[cfg(feature = "lens")]
+    {
+        let origin = match _view {
+            Some(View::Element(e)) => e.origin,
+            Some(View::Template(t)) => t.origin,
+            _ => None,
+        };
+        lumivy_core::lens::record_hydration_miss(origin, _what, _other);
+    }
 }
 
 fn hydrate_static_text<B: DomBackend>(
@@ -40,9 +70,10 @@ fn hydrate_static_text<B: DomBackend>(
         let _ = backend.split_text_if_prefix(&cur, s);
         *cursor = backend.next_sibling(&cur);
         lens_reused();
+        lens_after_text(true);
         vec![cur]
     } else {
-        lens_unexpected();
+        lens_text_miss(false);
         let t = backend.create_text(s);
         backend.insert_before_in_parent(parent, &t, cursor.as_ref());
         vec![t]
@@ -222,11 +253,8 @@ fn hydrate_template<B: DomBackend>(
         for n in &nodes {
             backend.insert_before_in_parent(parent, n, cursor.as_ref());
         }
-        if cursor.is_some() {
-            lens_replaced();
-        } else {
-            lens_unexpected();
-        }
+        lens_miss(Some(view), tpl.first_tag, cursor.is_some());
+        lens_after_text(false);
         return nodes;
     }
 
@@ -241,6 +269,7 @@ fn hydrate_template<B: DomBackend>(
     for _ in &roots {
         lens_reused();
     }
+    lens_after_text(false);
     if roots.is_empty() || tpl.walk.is_empty() {
         return roots;
     }
@@ -261,6 +290,7 @@ fn hydrate_template<B: DomBackend>(
         wi += 1;
         match op {
             walk_op::FIRST_CHILD => {
+                lens_after_text(false);
                 if let Some(ref n) = cur {
                     ancestors.push(n.clone());
                     cur = backend.first_child(n);
@@ -318,6 +348,7 @@ fn hydrate_template<B: DomBackend>(
             walk_op::FIRST_SLOT => {
                 if let Some(TemplateHole::Slot(sub)) = holes.get(hi) {
                     hi += 1;
+                    lens_after_text(false);
                     if let Some(ref p) = cur {
                         let mut fc = backend.first_child(p);
                         let _ = hydrate_view(backend, sub, p, &mut fc, scope);
@@ -327,6 +358,7 @@ fn hydrate_template<B: DomBackend>(
             _ => {}
         }
     }
+    lens_after_text(false);
 
     roots
 }
@@ -346,13 +378,13 @@ pub(crate) fn hydrate_view<B: DomBackend>(
             if let Some(cur) = cursor.as_ref().filter(|n| backend.is_text_node(n)).cloned() {
                 *cursor = backend.next_sibling(&cur);
                 lens_reused();
+                lens_after_text(true);
                 backend.bind_existing_text_dyn(&cur, *sig, scope);
                 vec![cur]
             } else {
-                if cursor.is_some() {
-                    lens_replaced();
-                } else {
-                    lens_unexpected();
+                // SSR writes nothing for an empty text.
+                if cfg!(feature = "lens") && !sig.with_untracked(String::is_empty) {
+                    lens_text_miss(cursor.is_some());
                 }
                 let nodes = backend.build_view(view, scope);
                 for n in &nodes {
@@ -365,13 +397,12 @@ pub(crate) fn hydrate_view<B: DomBackend>(
             if let Some(cur) = cursor.as_ref().filter(|n| backend.is_text_node(n)).cloned() {
                 *cursor = backend.next_sibling(&cur);
                 lens_reused();
+                lens_after_text(true);
                 backend.bind_existing_text_dt(&cur, dt, scope);
                 vec![cur]
             } else {
-                if cursor.is_some() {
-                    lens_replaced();
-                } else {
-                    lens_unexpected();
+                if cfg!(feature = "lens") && !dt.to_string_untracked().is_empty() {
+                    lens_text_miss(cursor.is_some());
                 }
                 let nodes = backend.build_view(view, scope);
                 for n in &nodes {
@@ -387,13 +418,15 @@ pub(crate) fn hydrate_view<B: DomBackend>(
             }
             out
         }
-        View::Template(tpl) => hydrate_template(backend, tpl, view, parent, cursor, scope),
+        View::Template(tpl) => with_template_origin(tpl, || {
+            hydrate_template(backend, tpl, view, parent, cursor, scope)
+        }),
         View::AsyncSuspense(s) => backend.hydrate_async(s, parent, cursor, scope),
         View::Portal { target, child } => {
             backend.mount_portal(target, child, scope);
             Vec::new()
         }
-        View::Element(e) => {
+        View::Element(e) => with_element_origin(e, || {
             if let Some(cur) = cursor
                 .as_ref()
                 .filter(|n| backend.is_element_tag(n, &e.tag))
@@ -401,6 +434,7 @@ pub(crate) fn hydrate_view<B: DomBackend>(
             {
                 *cursor = backend.next_sibling(&cur);
                 lens_reused();
+                lens_after_text(false);
                 backend.hydrate_existing_element(&cur, e, scope);
                 if !e.children.is_empty() {
                     let (_, child_svg) = svg_ns_for(&e.tag, backend.svg_ns());
@@ -426,31 +460,25 @@ pub(crate) fn hydrate_view<B: DomBackend>(
                     for ch in &e.children {
                         let _ = hydrate_view(backend, ch, &cur, &mut child_cursor, scope);
                     }
+                    lens_after_text(false);
                 }
                 vec![cur]
             } else {
-                if cursor.is_some() {
-                    lens_replaced();
-                } else {
-                    lens_unexpected();
-                }
+                lens_miss(Some(view), &e.tag, cursor.is_some());
+                lens_after_text(false);
                 let nodes = backend.build_view(view, scope);
                 for n in &nodes {
                     backend.insert_before_in_parent(parent, n, cursor.as_ref());
                 }
                 nodes
             }
-        }
+        }),
         View::Show(sv) => hydrate_show(backend, sv, parent, cursor, scope),
         View::DynamicView(dv) => hydrate_dynamic_view(backend, dv, parent, cursor, scope),
         View::KeyedList(kl) => hydrate_keyed_list(backend, kl, parent, cursor, scope),
         // Unknown variant: render fresh instead of adopting SSR nodes.
         _ => {
-            if cursor.is_some() {
-                lens_replaced();
-            } else {
-                lens_unexpected();
-            }
+            lens_miss(None, "content", cursor.is_some());
             let nodes = backend.build_view(view, scope);
             for n in &nodes {
                 backend.insert_before_in_parent(parent, n, cursor.as_ref());

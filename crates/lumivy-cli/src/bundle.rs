@@ -494,6 +494,9 @@ pub(crate) fn build_watched(
     if opts.split {
         cmd.args(["--features", "lumivy/split"]);
     }
+    if opts.lens {
+        cmd.args(["--features", "lumivy/lens"]);
+    }
     let profile_dir = if opts.release {
         if has_wasm_release_profile(manifest) {
             cmd.args(["--profile", "wasm-release"]);

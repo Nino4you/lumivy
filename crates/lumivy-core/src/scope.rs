@@ -297,10 +297,14 @@ pub fn __turn<R>(f: impl FnOnce() -> R) -> R {
                     rt.drain_retired();
                 }
             });
+            #[cfg(feature = "lens")]
+            crate::lens::watch::turn_end();
         }
     }
     RT.with(|rt| rt.turn_depth.set(rt.turn_depth.get() + 1));
     let _guard = TurnGuard;
+    #[cfg(feature = "lens")]
+    crate::lens::watch::turn_start();
     f()
 }
 
@@ -353,5 +357,17 @@ impl Drop for Untracked {
 /// [`Computed`](crate::Computed) to signals read inside `f`.
 pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
     let _guard = Untracked::new();
+    #[cfg(feature = "lens")]
+    let _meant = crate::lens::watch::untracked();
+    f()
+}
+
+/// Run the body of a component, list row or branch. For renderers: lets Lens
+/// tell its plain reads from `untrack` by the app. Does nothing without `lens`.
+#[doc(hidden)]
+#[inline(always)]
+pub fn __building<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(feature = "lens")]
+    let _building = crate::lens::building();
     f()
 }

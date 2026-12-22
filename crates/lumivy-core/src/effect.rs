@@ -15,6 +15,7 @@ impl Effect {
         let f = crate::lens::wrap_run(
             crate::lens::RunKind::Effect,
             std::panic::Location::caller(),
+            None,
             f,
         );
         #[cfg(target_arch = "wasm32")]
@@ -33,6 +34,7 @@ impl Effect {
         let f = crate::lens::wrap_run(
             crate::lens::RunKind::Effect,
             std::panic::Location::caller(),
+            None,
             f,
         );
         #[cfg(target_arch = "wasm32")]
@@ -55,6 +57,7 @@ impl Effect {
         let f = crate::lens::wrap_run(
             crate::lens::RunKind::Effect,
             std::panic::Location::caller(),
+            None,
             f,
         );
         #[cfg(target_arch = "wasm32")]
@@ -112,6 +115,7 @@ pub fn effect(f: impl FnMut() + 'static) -> Effect {
     Effect::new(f)
 }
 
+#[cfg_attr(feature = "lens", track_caller)]
 pub(crate) fn spawn_computation_key(f: impl FnMut() + 'static) -> CompKey {
     let eff = match crate::scope::resolved_owner_scope() {
         Some(scope) => Effect::new_in(scope, f),

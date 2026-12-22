@@ -63,6 +63,7 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
         let mut f = crate::lens::wrap_run(
             crate::lens::RunKind::Computed,
             std::panic::Location::caller(),
+            None,
             f,
         );
         RT.with(|rt| {
@@ -89,6 +90,7 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
     }
 
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn get(&self) -> T {
         self.inner.get()
     }
@@ -101,6 +103,7 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
 
     /// Borrowed tracked read, like [`Signal::with`].
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.inner.with(f)
     }
