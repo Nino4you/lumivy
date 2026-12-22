@@ -947,6 +947,8 @@ def hydrate(page, dist):
         page.locator("#gb-message").fill("Hallo vom Test")
         page.get_by_role("button", name="Eintragen").click()
         expect(page.get_by_text("Hallo vom Test")).to_be_visible()
+        # It shows before the server has it, and leaving now would lose it.
+        expect(page.get_by_role("button", name="Eintragen")).to_be_enabled()
 
         # A direct load streams the list and hydrates it without another call.
         calls.clear()
@@ -965,8 +967,68 @@ def hydrate(page, dist):
         page.get_by_role("button", name="Eintragen").click()
         expect(page.get_by_text("Nach der Hydration")).to_be_visible()
         expect(page.locator(".entries li")).to_have_count(3)
+
+        expect(page.get_by_role("button", name="Eintragen")).to_be_enabled()
+
+        # A slow save shows at once. A refused one disappears again.
+        entry = page.locator(".entries li")
+        slow = []
+        page.route("**/_lumivy/fn/*sign_guestbook", lambda route: slow.append(route))
+        page.locator("#gb-name").fill("Eilig")
+        page.locator("#gb-message").fill("spam sofort")
+        page.get_by_role("button", name="Eintragen").click()
+        expect(entry).to_have_count(4)
+        expect(entry.last).to_have_text("Eilig: spam sofort")
+        expect(page.get_by_role("button", name="Eintragen")).to_be_disabled()
+        expect(page.locator("#gb-message")).to_have_value("")
+        slow.pop().continue_()
+        expect(page.get_by_text("Der Server lehnt diese Nachricht ab.")).to_be_visible()
+        expect(entry).to_have_count(3)
+        expect(page.locator("#gb-message")).to_have_value("spam sofort")
+        page.unroute("**/_lumivy/fn/*sign_guestbook")
+        plain_form(page, url)
+    print("ok: optimistic save, rollback and plain form without WASM")
     print("ok: SSR reuse, head tags, data transfer, portal, navigation, form and guard")
     print("ok: server functions, streamed hydration and form validation")
+
+
+def plain_form(page, url):
+    """The guestbook form without WASM, then hydration of a refused post."""
+    context = page.context.browser.new_context()
+    plain = context.new_page()
+    plain.set_default_timeout(10000)
+    block = "**/*_bg.wasm"
+    context.route(block, lambda route: route.abort())
+    plain.goto(url + "/guestbook")
+    plain.locator("#gb-name").fill("Ohne")
+    plain.locator("#gb-message").fill("Ganz ohne WASM & Co")
+    with plain.expect_navigation():
+        plain.get_by_role("button", name="Eintragen").click()
+    assert plain.url == url + "/guestbook"
+    expect(plain.get_by_text("Ganz ohne WASM & Co")).to_be_visible()
+    expect(plain.locator("#gb-message")).to_have_value("")
+
+    # The server renders the refused form again, and the browser takes it over.
+    plain.locator("#gb-name").fill("Ohne")
+    plain.locator("#gb-message").fill("spam <b>")
+    context.unroute(block)
+    held = []
+    context.route(block, lambda route: held.append(route))
+    with plain.expect_navigation() as refused:
+        plain.get_by_role("button", name="Eintragen").click()
+    assert refused.value.status == 422, refused.value.status
+    expect(plain.get_by_text("Der Server lehnt diese Nachricht ab.")).to_be_visible()
+    expect(plain.locator("#gb-message")).to_have_value("spam <b>")
+    plain.evaluate("window.alertNode = document.querySelector('[role=alert]')")
+    held.pop().continue_()
+    plain.wait_for_selector("#guestbook-form.ready")
+    assert plain.evaluate("window.alertNode === document.querySelector('[role=alert]')")
+    expect(plain.locator("#gb-message")).to_have_value("spam <b>")
+    plain.locator("#gb-message").fill("Jetzt gut")
+    expect(plain.get_by_text("Der Server lehnt diese Nachricht ab.")).to_have_count(0)
+    plain.get_by_role("button", name="Eintragen").click()
+    expect(plain.get_by_text("Jetzt gut")).to_be_visible()
+    context.close()
 
 
 def website(page, root):

@@ -428,6 +428,39 @@ function may return its own error type if it also implements
 `From<ServerFnError>`. In the browser run calls
 with `lumivy::spawn_local(async move { ... })`.
 
+## mutations
+
+Save data, show the result at once and undo it if the server refuses.
+
+```rust
+use lumivy::{for_each, mutation, optimistic, render_to_string, signal, task, view};
+
+async fn save(tag: String) -> Result<String, String> {
+    if tag == "spam" { Err("rejected".into()) } else { Ok(tag) }
+}
+
+let tags = signal(vec!["rust".to_string()]);
+let shown = optimistic(tags);
+let add = mutation(save)
+    .optimistic(shown, |list, tag| list.push(tag.clone()))
+    .on_success(move |saved, _| tags.update(|list| list.push(saved.clone())));
+let ui = view! {
+    <ul>{for_each(shown.as_signal(), |t| t.clone(), |t| view! { <li>{t}</li> })}</ul>
+    <button disabled={move || add.pending()} on:click={move || add.run("wasm".into())}>"Add"</button>
+};
+add.run("spam".into());
+assert!(render_to_string(&ui).contains("spam"));
+task::run_until_stalled(); // only in tests, the browser does this
+assert!(!render_to_string(&ui).contains("spam"));
+assert_eq!(add.error().as_deref(), Some("rejected"));
+```
+
+Pass a server function directly, several arguments as a tuple:
+`mutation(|(id, title)| rename(id, title))`. Display `shown`, write to the
+source. For a `Resource` use `.refresh(resource)` instead of `on_success`.
+A form also works without WASM with `method="post"`, `{save::form_input()}`,
+a `name` per argument and the error from `save::rejected()`.
+
 ## streaming
 
 Stream slow data with the page and hydrate it without a second request.

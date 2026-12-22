@@ -62,6 +62,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Mutations with optimistic updates**: `mutation` runs a request that saves
+  data and tracks `pending()`, `value()` and `error()`. `optimistic` shows the
+  expected result of a signal or resource right away. A failure takes back only
+  its own change, also when several runs overlap. See `docs/mutations.md`.
+- `Resource::revalidate` reloads and keeps the current value until the new one
+  arrives. `Mutation::refresh` does that after a success.
+- **Forms without WASM**: a plain `<form method="post">` with
+  `{my_fn::form_input()}` calls a server function before WASM has loaded or
+  without it. `my_fn::rejected()` gives the page the error and the entered
+  values, and hydration takes them over. `lumivy-axum` answers these posts,
+  other servers use `ServerFns::respond_form`. Forms of other sites are
+  refused. See `docs/forms.md`.
 - **Lens Doctor** (feature `lens`): finds reactivity mistakes and names the
   line and the fix. Seven rules, `LUM001` to `LUM007`: writes inside effects
   that run readers again (endless loops panic instead of hanging), effects that

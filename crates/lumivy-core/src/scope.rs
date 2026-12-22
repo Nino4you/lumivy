@@ -308,6 +308,13 @@ pub fn __turn<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// `false` while this thread shuts down and its signals are gone. For futures
+/// that write signals when they are dropped.
+#[doc(hidden)]
+pub fn __runtime_alive() -> bool {
+    RT.try_with(|_| ()).is_ok()
+}
+
 /// Run `f` with effect re-runs held back until it returns. For renderers: a region that changes while its nodes are not
 /// attached yet would lose the new ones.
 #[doc(hidden)]
