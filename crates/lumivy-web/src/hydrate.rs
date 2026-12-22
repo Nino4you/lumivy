@@ -95,7 +95,7 @@ fn hydrate_show<B: DomBackend>(
         };
 
         if let Some(sc) = old_scope {
-            sc.dispose();
+            sc.dispose_all();
         }
         for n in old_nodes {
             backend.remove_node(&n);
@@ -170,7 +170,7 @@ fn hydrate_dynamic_view<B: DomBackend>(
             (st.branch_scope.take(), std::mem::take(&mut st.nodes))
         };
         if let Some(sc) = old_scope {
-            sc.dispose();
+            sc.dispose_all();
         }
         for n in old_nodes {
             backend.remove_node(&n);

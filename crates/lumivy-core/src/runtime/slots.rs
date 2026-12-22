@@ -1,5 +1,6 @@
 use super::Runtime;
 use crate::__Buf;
+use std::alloc::Layout;
 use std::any::{Any, TypeId};
 use std::cell::{Cell, UnsafeCell};
 use std::rc::Rc;
@@ -177,38 +178,29 @@ impl CursorQueue {
     }
 }
 
-/// Header for every signal allocation. Sized to 48 bytes on 64-bit so scalar
+/// Header for every signal allocation. Sized to 56 bytes on 64-bit so scalar
 /// `SignalBox<T>` (e.g. `u32`, `u64`, `bool`, `f64`) fits in one 64-byte cache line.
 #[repr(C)]
 pub(crate) struct SignalHeader {
     pub(crate) rt: *const Runtime,
-    pub(crate) sig_id: u64,
+    /// Unique per signal; 0 once freed. The low half is the handle generation.
+    pub(crate) sig_id: Cell<u64>,
     pub(crate) sub0: Cell<CompKey>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) sub1: Cell<CompKey>,
-    // Boxed so the inline header stays <= 48 B (1 cache line for scalar signals).
+    // Boxed so the inline header stays <= 56 B (1 cache line for scalar signals).
     #[allow(clippy::box_collection)]
     pub(crate) many_subs: UnsafeCell<Option<Box<__Buf<CompKey>>>>,
     pub(crate) borrow: Cell<u32>,
     /// Low bits: active capture pins. Top bit: owner scope was disposed
     /// while pinned; the last unpin drops the allocation.
     pub(crate) pins: Cell<u32>,
+    /// Index of this box's layout in `Runtime::signal_pools`.
+    pub(crate) pool: u32,
 }
 
 pub(crate) const SIGNAL_DETACHED: u32 = 1 << 31;
 pub(crate) const SIGNAL_PIN_MASK: u32 = !SIGNAL_DETACHED;
-
-pub(crate) fn drop_signal_if_unpinned(
-    header: *mut SignalHeader,
-    drop_fn: unsafe fn(*mut SignalHeader),
-) {
-    let pins = unsafe { (*header).pins.get() };
-    if pins & SIGNAL_PIN_MASK != 0 {
-        unsafe { (*header).pins.set(pins | SIGNAL_DETACHED) };
-    } else {
-        unsafe { drop_fn(header) };
-    }
-}
 
 #[repr(C)]
 pub(crate) struct SignalBox<T> {
@@ -221,8 +213,17 @@ const _: () = assert!(std::mem::size_of::<SignalBox<u64>>() <= 64);
 
 pub(crate) type SignalDrop = (*mut SignalHeader, unsafe fn(*mut SignalHeader));
 
-pub(crate) unsafe fn drop_signal_box<T>(ptr: *mut SignalHeader) {
-    drop(Box::from_raw(ptr as *mut SignalBox<T>));
+/// Drop only the value of a signal. Its box stays allocated so stale handles
+/// can still check the header.
+pub(crate) unsafe fn drop_signal_value<T>(ptr: *mut SignalHeader) {
+    let value = std::ptr::addr_of!((*(ptr as *mut SignalBox<T>)).value) as *mut T;
+    std::ptr::drop_in_place(value);
+}
+
+/// Freed signal boxes of one layout, reused by the next signals of that layout.
+pub(crate) struct SignalPool {
+    pub(crate) layout: Layout,
+    pub(crate) free: __Buf<*mut SignalHeader>,
 }
 
 pub(crate) struct PropGuard<'a>(pub(crate) &'a Runtime);

@@ -179,11 +179,13 @@ fn install_dispatcher() {
     }
     DISPATCH_INIT.with(|c| c.set(true));
     let cb = Closure::wrap(Box::new(|kind: u32, id: u32| {
-        if kind == 0 {
-            dispatch_click(id);
-        } else {
-            hooks::call_direct_dispatch(id);
-        }
+        lumivy_core::__turn(|| {
+            if kind == 0 {
+                dispatch_click(id);
+            } else {
+                hooks::call_direct_dispatch(id);
+            }
+        });
     }) as Box<dyn FnMut(u32, u32)>);
     bridge::init_dispatcher(cb.as_ref());
     cb.forget();

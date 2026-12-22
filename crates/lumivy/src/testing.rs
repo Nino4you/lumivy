@@ -207,7 +207,9 @@ pub fn dispatch(view: &View, id: &str, event: Event) -> Result<(), String> {
 }
 
 fn run_handler(run: Handler, event: &Event) {
-    with_current_event(event, || with_event_checked(event.checked(), || run(event)));
+    lumivy_core::__turn(|| {
+        with_current_event(event, || with_event_checked(event.checked(), || run(event)))
+    });
 }
 
 #[derive(Default)]

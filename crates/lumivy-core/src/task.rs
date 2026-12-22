@@ -236,7 +236,7 @@ pub fn run_until_stalled() -> usize {
                 polls += 1;
                 let guard = TaskStateGuard::enter((idx, gen));
                 let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    fut.as_mut().poll(&mut Context::from_waker(&waker))
+                    crate::__turn(|| fut.as_mut().poll(&mut Context::from_waker(&waker)))
                 }));
                 let done = match polled {
                     Ok(poll) => poll.is_ready(),

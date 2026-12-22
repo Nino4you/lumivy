@@ -32,7 +32,7 @@ fn take_region<B: DomBackend>(backend: &B, region: &Shared<B::Node>) {
         (r.scope.take(), std::mem::take(&mut r.nodes))
     };
     if let Some(sc) = old_scope {
-        sc.dispose();
+        sc.dispose_all();
     }
     for n in old_nodes {
         backend.remove_node(&n);
@@ -71,7 +71,7 @@ fn replace<B: DomBackend>(
     build: ViewThunk,
 ) {
     if owner.is_disposed() || !backend.has_parent(anchor) {
-        sc.dispose();
+        sc.dispose_all();
         return;
     }
     let _ns = NsGuard::enter(backend, svg);
@@ -312,7 +312,7 @@ pub(crate) fn hydrate_async<B: DomBackend>(
             // The swap already removed the fallback nodes.
             let old = reg.borrow_mut().scope.take();
             if let Some(sc) = old {
-                sc.dispose();
+                sc.dispose_all();
             }
             reg.borrow_mut().nodes.clear();
             let thunk = b

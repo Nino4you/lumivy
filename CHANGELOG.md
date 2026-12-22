@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Behavior change:** signals created inside a `dyn_view`, `show` or
+  `show_or` branch, a `for_each` / `keyed_list` row, an async region or a
+  portal are freed when that branch or row is replaced. Afterwards writes to
+  such a signal do nothing and reads panic. Create signals that must outlive
+  the branch outside it. Inside an event handler or a `spawn_local` poll they
+  stay readable until it returns. `Scope::dispose` still keeps signals
+  readable. See `docs/migration.md`.
+
+### Added
+
+- `Signal::is_alive()` tells whether a signal was freed, for example after an
+  `.await`.
+
+### Fixed
+
+- WebAssembly memory no longer grows with every branch switch or replaced
+  list row (#29).
+- Using a signal after `Scope::dispose_all` is no longer a use-after-free:
+  handles carry a generation that is checked on every access.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

@@ -107,7 +107,7 @@ pub(crate) fn subscribe_slow(header: &SignalHeader, rt: &Runtime, cur: CompKey) 
                 if comps.get(c_idx).is_some_and(|s| s.gen == c_gen) {
                     let meta = &mut *rt.comp_meta.get();
                     meta.get_unchecked_mut(c_idx)
-                        .record_known_sig(header.sig_id);
+                        .record_known_sig(header.sig_id.get());
                 }
             }
             return;
@@ -122,7 +122,7 @@ pub(crate) fn subscribe_slow(header: &SignalHeader, rt: &Runtime, cur: CompKey) 
         let meta = &mut *rt.comp_meta.get();
         #[cfg(not(target_arch = "wasm32"))]
         if comps.get(c_idx).is_some_and(|s| s.gen == c_gen)
-            && meta.get_unchecked(c_idx).has_known_sig(header.sig_id)
+            && meta.get_unchecked(c_idx).has_known_sig(header.sig_id.get())
         {
             return;
         }
@@ -156,7 +156,7 @@ pub(crate) fn subscribe_slow(header: &SignalHeader, rt: &Runtime, cur: CompKey) 
             if vec.last() == Some(&cur) || vec.contains(&cur) {
                 if comps.get(c_idx).is_some_and(|s| s.gen == c_gen) {
                     meta.get_unchecked_mut(c_idx)
-                        .record_known_sig(header.sig_id);
+                        .record_known_sig(header.sig_id.get());
                 }
                 return;
             }
@@ -171,7 +171,7 @@ pub(crate) fn subscribe_slow(header: &SignalHeader, rt: &Runtime, cur: CompKey) 
             }
             if comps.get(c_idx).is_some_and(|s| s.gen == c_gen) {
                 meta.get_unchecked_mut(c_idx)
-                    .record_known_sig(header.sig_id);
+                    .record_known_sig(header.sig_id.get());
             }
         }
     }

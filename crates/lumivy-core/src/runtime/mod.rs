@@ -6,6 +6,7 @@ pub(crate) use slots::*;
 pub(crate) use subscribe::subscribe_slow;
 
 use crate::{__Buf, __FastCell};
+use std::alloc::Layout;
 use std::any::{Any, TypeId};
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
@@ -94,6 +95,10 @@ pub(crate) struct Runtime {
     pub(crate) signal_drops: RefCell<Vec<Option<SignalDrop>>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) free_signal_drops: RefCell<Vec<usize>>,
+    pub(crate) signal_pools: __FastCell<__Buf<SignalPool>>,
+    /// Signals whose release waits for a turn, borrow or pin to end.
+    pub(crate) retired: __FastCell<__Buf<SignalDrop>>,
+    pub(crate) turn_depth: Cell<u32>,
     pub(crate) contexts: __FastCell<__Buf<ContextEntry>>,
     pub(crate) free_context: Cell<u32>,
 }
@@ -126,6 +131,9 @@ impl Runtime {
             signal_drops: RefCell::new(Vec::new()),
             #[cfg(not(target_arch = "wasm32"))]
             free_signal_drops: RefCell::new(Vec::new()),
+            signal_pools: __FastCell::new(__Buf::new()),
+            retired: __FastCell::new(__Buf::new()),
+            turn_depth: Cell::new(0),
             contexts: __FastCell::new(__Buf::new()),
             free_context: Cell::new(0),
         }
@@ -303,8 +311,8 @@ impl Runtime {
         }
         if FREE_SIGNALS {
             #[cfg(target_arch = "wasm32")]
-            for (ptr, drop_fn) in signals {
-                drop_signal_if_unpinned(ptr, drop_fn);
+            for entry in signals {
+                self.retire_signal(entry);
             }
             #[cfg(not(target_arch = "wasm32"))]
             for sig_idx in signals {
@@ -313,13 +321,130 @@ impl Runtime {
                     .borrow_mut()
                     .get_mut(sig_idx)
                     .and_then(Option::take);
-                if let Some((ptr, drop_fn)) = entry {
-                    drop_signal_if_unpinned(ptr, drop_fn);
+                if let Some(entry) = entry {
                     self.free_signal_drops.borrow_mut().push(sig_idx);
+                    self.retire_signal(entry);
                 }
             }
         }
         self.free_scopes.borrow_mut().push(idx as u32);
+    }
+
+    /// Release a signal whose scope is gone, now or when its turn or borrow ends.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn retire_signal(&self, entry: SignalDrop) {
+        if self.turn_depth.get() != 0 {
+            self.retired.borrow_mut().push(entry);
+            return;
+        }
+        if !self.retired.borrow().is_empty() {
+            self.drain_retired();
+        }
+        self.release_signal(entry);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn release_signal(&self, entry: SignalDrop) {
+        let (ptr, drop_fn) = entry;
+        let header = unsafe { &*ptr };
+        let pins = header.pins.get();
+        if pins & SIGNAL_PIN_MASK != 0 {
+            header.pins.set(pins | SIGNAL_DETACHED);
+        } else if header.borrow.get() & !BORROW_PLAIN_BIT != 0 {
+            self.retired.borrow_mut().push(entry);
+        } else {
+            self.free_signal(ptr, drop_fn);
+        }
+    }
+
+    /// Invalidate every handle, drop the value and keep the box for reuse.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn free_signal(
+        &self,
+        ptr: *mut SignalHeader,
+        drop_fn: unsafe fn(*mut SignalHeader),
+    ) {
+        let header = unsafe { &*ptr };
+        header.sig_id.set(0);
+        header.sub0.set(NONE_KEY);
+        #[cfg(not(target_arch = "wasm32"))]
+        header.sub1.set(NONE_KEY);
+        drop(unsafe { (*header.many_subs.get()).take() });
+        // User code: runs without any runtime borrow.
+        unsafe { drop_fn(ptr) };
+        let mut pools = self.signal_pools.borrow_mut();
+        // `get_mut` keeps the bounds-check panic text out of wasm bundles.
+        if let Some(pool) = pools.get_mut(header.pool as usize) {
+            pool.free.push(ptr);
+        }
+    }
+
+    /// Allocate and register a signal box. The caller writes the value next,
+    /// before anything else can run.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn alloc_signal(
+        &self,
+        layout: Layout,
+        borrow: u32,
+        drop_fn: unsafe fn(*mut SignalHeader),
+        owner: Option<ScopeKey>,
+    ) -> (*mut SignalHeader, u32) {
+        let (pool, reused) = {
+            let mut pools = self.signal_pools.borrow_mut();
+            let mut i = 0;
+            loop {
+                match pools.get_mut(i) {
+                    Some(pool) if pool.layout == layout => break (i as u32, pool.free.pop()),
+                    Some(_) => i += 1,
+                    None => {
+                        pools.push(SignalPool {
+                            layout,
+                            free: __Buf::new(),
+                        });
+                        break (i as u32, None);
+                    }
+                }
+            }
+        };
+        let ptr = match reused {
+            Some(ptr) => {
+                // Only `Cell`s change: a caller further up the stack may
+                // still hold a `&SignalHeader` to this box.
+                let header = unsafe { &*ptr };
+                header.borrow.set(borrow);
+                header.pins.set(0);
+                ptr
+            }
+            None => unsafe {
+                let ptr = std::alloc::alloc(layout) as *mut SignalHeader;
+                if ptr.is_null() {
+                    std::alloc::handle_alloc_error(layout);
+                }
+                ptr.write(SignalHeader {
+                    rt: self,
+                    sig_id: Cell::new(0),
+                    sub0: Cell::new(NONE_KEY),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    sub1: Cell::new(NONE_KEY),
+                    many_subs: UnsafeCell::new(None),
+                    borrow: Cell::new(borrow),
+                    pins: Cell::new(0),
+                    pool,
+                });
+                ptr
+            },
+        };
+        (ptr, self.register_signal_header(ptr, drop_fn, owner))
+    }
+
+    /// Release signals retired during a turn. Still borrowed ones are kept.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn drain_retired(&self) {
+        let entries = std::mem::take(&mut *self.retired.borrow_mut());
+        for entry in entries {
+            self.release_signal(entry);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -596,19 +721,19 @@ impl Runtime {
         key
     }
 
-    pub(crate) fn register_signal_header(
+    fn register_signal_header(
         &self,
         ptr: *mut SignalHeader,
         drop_fn: unsafe fn(*mut SignalHeader),
         owner: Option<ScopeKey>,
-    ) {
+    ) -> u32 {
         let sig_id = self.next_sig_id.get();
+        // Generation 0 marks a freed box, so skip ids whose low half is 0.
         let next_id = sig_id.wrapping_add(1);
-        self.next_sig_id.set(if next_id == 0 { 1 } else { next_id });
-        unsafe {
-            (*ptr).rt = self as *const Runtime;
-            (*ptr).sig_id = sig_id;
-        }
+        self.next_sig_id
+            .set(next_id + u64::from(next_id as u32 == 0));
+        unsafe { (*ptr).sig_id.set(sig_id) };
+        let gen = sig_id as u32;
         let owner_sc = match owner {
             Some(sc) => {
                 if sc != NONE_KEY && self.is_scope_alive(sc) {
@@ -631,11 +756,11 @@ impl Runtime {
         #[cfg(target_arch = "wasm32")]
         {
             if owner_sc == NONE_KEY {
-                return;
+                return gen;
             }
-            let (idx, gen) = unpack_key(owner_sc);
+            let (idx, sc_gen) = unpack_key(owner_sc);
             let mut scopes = self.scopes.borrow_mut();
-            if let Some(slot) = scopes.get_mut(idx).filter(|s| s.gen == gen) {
+            if let Some(slot) = scopes.get_mut(idx).filter(|s| s.gen == sc_gen) {
                 slot.signals.push((ptr, drop_fn));
             }
         }
@@ -652,13 +777,14 @@ impl Runtime {
                 idx
             };
             if owner_sc != NONE_KEY {
-                let (idx, gen) = unpack_key(owner_sc);
+                let (idx, sc_gen) = unpack_key(owner_sc);
                 let mut scopes = self.scopes.borrow_mut();
-                if let Some(slot) = scopes.get_mut(idx).filter(|s| s.gen == gen) {
+                if let Some(slot) = scopes.get_mut(idx).filter(|s| s.gen == sc_gen) {
                     slot.signals.push(drop_idx);
                 }
             }
         }
+        gen
     }
 
     pub(crate) fn push_scope_cleanup(&self, scope_key: ScopeKey, cb: Box<dyn FnOnce()>) {
@@ -680,7 +806,8 @@ impl Runtime {
         let cur = self.current_comp.get();
         if cur != NONE_KEY
             && header.sub0.get() != cur
-            && !(self.notifying_comp.get() == cur && self.notifying_sig.get() == header.sig_id)
+            && !(self.notifying_comp.get() == cur
+                && self.notifying_sig.get() == header.sig_id.get())
         {
             subscribe_slow(header, self, cur);
         }
@@ -991,8 +1118,8 @@ impl Drop for Runtime {
                 cb();
             }
             #[cfg(target_arch = "wasm32")]
-            for (ptr, drop_fn) in sc.signals.drain(..) {
-                drop_signal_if_unpinned(ptr, drop_fn);
+            for entry in sc.signals.drain(..) {
+                self.release_signal(entry);
             }
         }
         let comps = std::mem::take(self.comps.get_mut());
@@ -1018,7 +1145,13 @@ impl Drop for Runtime {
             .into_iter()
             .flatten()
         {
-            drop_signal_if_unpinned(entry.0, entry.1);
+            self.release_signal(entry);
+        }
+        self.drain_retired();
+        for mut pool in std::mem::take(&mut *self.signal_pools.borrow_mut()) {
+            for ptr in pool.free.drain(..) {
+                unsafe { std::alloc::dealloc(ptr as *mut u8, pool.layout) };
+            }
         }
     }
 }

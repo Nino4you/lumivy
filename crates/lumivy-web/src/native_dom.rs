@@ -613,7 +613,7 @@ impl DomBackend for NativeDom {
         self.append_to_root(&NativeNode(target_id), nodes.clone());
         let me = self.clone();
         scope.on_cleanup(move || {
-            portal_scope.dispose();
+            portal_scope.dispose_all();
             for n in nodes {
                 me.remove_node(&n);
             }

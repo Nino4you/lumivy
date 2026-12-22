@@ -26,6 +26,9 @@
 - `scope.on_cleanup(|| ...)` — runs LIFO on disposal
 - `scope.dispose()` — stops child scopes, effects, computeds, cleanups, and contexts (signals stay readable)
 - `scope.dispose_all()` — also frees `Signal` allocations owned by `scope`
+- Control-flow regions (`dyn_view`, `show`, `for_each`, async regions, portals) free the signals of a branch or row they replace
+- Writes to a freed signal do nothing, reads panic; `signal.is_alive()` checks first. During an event handler or a `spawn_local` poll, freed signals stay readable until it returns
+- To keep a signal longer than its branch, create it outside or with `outer_scope.run(|| signal(..))`
 - `with_ssr_scope(|| ...)` — creates a temporary root scope for one SSR request and calls `dispose_all()` on return
 
 ## Context API

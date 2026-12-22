@@ -37,7 +37,7 @@ pub(crate) fn mount_show<B: DomBackend>(backend: &B, sv: &ShowView, scope: Scope
         };
 
         if let Some(sc) = old_scope {
-            sc.dispose();
+            sc.dispose_all();
         }
         for n in old_nodes {
             backend.remove_node(&n);
@@ -95,7 +95,7 @@ pub(crate) fn mount_dynamic_view<B: DomBackend>(
         };
 
         if let Some(sc) = old_scope {
-            sc.dispose();
+            sc.dispose_all();
         }
         for n in old_nodes {
             backend.remove_node(&n);
@@ -178,7 +178,7 @@ pub(crate) fn reconcile_keyed_rows<B: DomBackend>(
     if keys_buf.is_empty() {
         if !old_rows.is_empty() {
             for r in &old_rows {
-                r.scope.dispose();
+                r.scope.dispose_all();
             }
             if backend.has_parent(anchor_ref) {
                 backend.clear_list_nodes(&old_rows, anchor_ref);
@@ -219,7 +219,7 @@ pub(crate) fn reconcile_keyed_rows<B: DomBackend>(
     if prefix == new_end && old_end > prefix {
         let mounted = backend.has_parent(anchor_ref);
         for old in old_rows.drain(prefix..old_end) {
-            old.scope.dispose();
+            old.scope.dispose_all();
             if mounted {
                 for n in old.nodes {
                     backend.remove_node(&n);
@@ -417,7 +417,7 @@ pub(crate) fn reconcile_keyed_rows<B: DomBackend>(
     // Dispose deleted rows BEFORE moving/inserting DOM nodes so active
     // effects cannot touch detached nodes under `batch()`.
     for old in old_mid_opt.into_iter().flatten() {
-        old.scope.dispose();
+        old.scope.dispose_all();
         for n in old.nodes {
             backend.remove_node(&n);
         }
