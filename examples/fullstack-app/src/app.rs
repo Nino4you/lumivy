@@ -11,30 +11,6 @@ use lumivy::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-pub const APP_CSS: &str = r#"
-:root{--bg:#f8fafc;--card:#ffffff;--fg:#0f172a;--muted:#475569;--border:#e2e8f0;--accent:#2563eb;--accent-fg:#ffffff}
-.shell.dark{--bg:#0b1120;--card:#111827;--fg:#f1f5f9;--muted:#94a3b8;--border:#1f2937;--accent:#60a5fa;--accent-fg:#0b1120}
-*{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,sans-serif}
-.shell{min-height:100vh;background:var(--bg);color:var(--fg);transition:background .15s,color .15s}
-.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.85rem 1.5rem;background:var(--card);border-bottom:1px solid var(--border)}
-.nav{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
-.nav a{padding:.4rem .75rem;border-radius:.5rem;text-decoration:none;color:var(--muted);font-weight:500}
-.nav a.active{background:var(--accent);color:var(--accent-fg)}
-.actions{display:flex;gap:.5rem;align-items:center}
-.page{max-width:46rem;margin:0 auto;padding:1.5rem 1rem;display:grid;gap:1rem}
-.card{background:var(--card);border:1px solid var(--border);border-radius:.75rem;padding:1rem 1.25rem;display:grid;gap:.75rem}
-.row{display:flex;gap:.6rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
-input{font:inherit;padding:.55rem .8rem;border:1px solid var(--border);border-radius:.5rem;background:var(--bg);color:var(--fg);flex:1;min-width:12rem}
-button{font:inherit;padding:.5rem .95rem;border-radius:.5rem;border:1px solid var(--border);background:var(--card);color:var(--fg);cursor:pointer}
-button.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
-.err{padding:.75rem;border-radius:.5rem;border:1px solid #ef4444;color:#ef4444}
-.entries{margin:0;padding-left:1.2rem;display:grid;gap:.35rem}
-label{display:grid;gap:.3rem}
-.modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:1rem;z-index:50}
-.modal-card{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:.75rem;padding:1.25rem;max-width:24rem;width:100%;display:grid;gap:.75rem}
-"#;
-
 #[derive(Clone, PartialEq, Eq)]
 pub struct Note {
     pub id: u64,

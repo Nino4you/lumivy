@@ -17,6 +17,7 @@ walk the same `View` tree.
 - [Routing & SPA UI](routing.md) — `Route`, `Router`, navigation guards, `link`, `nav_link`, `router_view`, nested `Routes` with layouts
 - [Title and Meta Tags](head.md) — `head::title`, `head::meta`, `head::link`, `render_page`, head tags with streaming
 - [Server Functions](server-functions.md) — `server_fn!`, `ServerFns`, `Transfer`, `transfer!`
+- [Serving with axum](axum.md) — `lumivy-axum`: streamed pages, server functions, files, middleware
 - [Form Validation](forms.md) — `Form`, `Field`, rules, server errors
 - [WASM, Hydration & Dev-Server](wasm-and-hydration.md) — `mount`, cursor `hydrate`, `NodeRef`, `Portal`, `lumivy-cli`, `[profile.wasm-release]`, `spawn_local`, `fetch_text`, `hot_signal`, `examples/fullstack-app`
 - [Internationalization (`lumivy-i18n`)](i18n.md) — `Locale`, `I18n`, fallback lookup, `{name}` interpolation

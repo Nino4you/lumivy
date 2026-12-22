@@ -2,9 +2,12 @@
 //! validated form input.
 
 use lumivy::form::{rules, Form};
-use lumivy::server::ServerFnError;
+#[cfg(not(target_arch = "wasm32"))]
+use lumivy::server::{context, Cookie};
+use lumivy::server::{ServerContext, ServerFnError};
 use lumivy::{
-    for_each, server_fn, show, signal, spawn_local, suspense_stream, transfer, view, View,
+    for_each, server_fn, show, signal, spawn_local, suspense_stream, transfer, use_ssr_data, view,
+    View,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +55,9 @@ server_fn! {
         if message.contains("spam") {
             return Err("Der Server lehnt diese Nachricht ab.".into());
         }
+        if let Ok(ctx) = context() {
+            ctx.set_cookie(Cookie::new("name", &*name))?;
+        }
         Ok(with_entries(|list| {
             let entry = Entry { id: list.len() as u64 + 1, name, message };
             list.push(entry.clone());
@@ -68,12 +74,26 @@ pub fn server_fns() -> lumivy::server::ServerFns {
         .with(sign_guestbook::route())
 }
 
+/// The visitor's name from their last entry. The server reads the cookie and
+/// sends the name with the page, so the browser hydrates the same value.
+fn last_name() -> String {
+    let ssr = use_ssr_data();
+    if let Some(name) = ServerContext::current().and_then(|ctx| ctx.cookie("name")) {
+        if let Some(ssr) = &ssr {
+            ssr.insert("guestbook_name", name.as_str());
+        }
+        return name;
+    }
+    ssr.and_then(|s| s.take("guestbook_name"))
+        .unwrap_or_default()
+}
+
 pub fn guestbook_page() -> View {
     lumivy::head::title("Gästebuch | Lumivy Fullstack");
     let entries = signal(Vec::<Entry>::new());
     let form = Form::new();
     let name = form.field(
-        String::new(),
+        last_name(),
         [
             rules::required("Bitte einen Namen angeben."),
             rules::max_len(40, "Höchstens 40 Zeichen."),

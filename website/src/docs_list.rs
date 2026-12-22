@@ -71,6 +71,12 @@ pub const DOCS: &[DocEntry] = &[
         group: "Guides",
     },
     DocEntry {
+        slug: "axum",
+        title: "Serving with axum",
+        file: "axum.md",
+        group: "Guides",
+    },
+    DocEntry {
         slug: "forms",
         title: "Form validation",
         file: "forms.md",

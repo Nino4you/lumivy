@@ -50,6 +50,8 @@ tag later, pass a signal.
 `render_page(app)` returns `head` and `body`. Put `head` into your document and
 do not write a second `<title>` there. `render_app` ignores the tags.
 
+[`lumivy-axum`](axum.md) puts the tags into the page for you.
+
 For streaming, `render_page_to_async_writer` passes the tags to a closure that
 returns everything in front of the app:
 

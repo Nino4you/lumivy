@@ -419,7 +419,9 @@ Native builds keep the body; `wasm32` builds send a `POST` to the
 function's `PATH`. On the server pass `POST /_lumivy/fn/*` requests to
 `ServerFns::respond` with a `ServerContext`. Inside the function
 `lumivy::server::context()?` reads headers and cookies (`ctx.cookie("session")`)
-and sets status and cookies (`ctx.set_cookie(Cookie::new("session", token))?`). Arguments and results implement `Transfer`; derive it
+and sets status and cookies (`ctx.set_cookie(Cookie::new("session", token))?`).
+With axum, `lumivy_axum::LumivyApp::new(page).dist(dir).server_fns(fns).into_router()?`
+serves pages, functions and files. Arguments and results implement `Transfer`; derive it
 with `transfer!(Entry { id, name })` or
 `transfer!(enum SaveError { Taken, TooLong { max }, Call(message) })`. A
 function may return its own error type if it also implements

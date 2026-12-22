@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Workspace crates in dependency order. Dependents come after their
-/// path dependencies, with `lumivy` last.
+/// path dependencies.
 pub(crate) const PUBLISH_ORDER: &[(&str, &str)] = &[
     ("lumivy-template", "crates/lumivy-template"),
     ("lumivy-core", "crates/lumivy-core"),
@@ -24,6 +24,7 @@ pub(crate) const PUBLISH_ORDER: &[(&str, &str)] = &[
     ("lumivy-a11y", "crates/lumivy-a11y"),
     ("lumivy-cli", "crates/lumivy-cli"),
     ("lumivy", "crates/lumivy"),
+    ("lumivy-axum", "crates/lumivy-axum"),
 ];
 
 pub(crate) fn run(dry_run: bool, _json: bool) -> Result<Report, String> {
@@ -241,13 +242,13 @@ mod tests {
             ("lumivy-router", "lumivy-web"),
             ("lumivy-web", "lumivy"),
             ("lumivy-cli", "lumivy"),
+            ("lumivy", "lumivy-axum"),
         ] {
             assert!(
                 index(before) < index(after),
                 "{before} must precede {after}"
             );
         }
-        assert_eq!(PUBLISH_ORDER.last().map(|(name, _)| *name), Some("lumivy"));
     }
 
     #[test]
@@ -279,6 +280,7 @@ mod tests {
                 json_pkg("lumivy-a11y", "0.4.0", vec![]),
                 json_pkg("lumivy-cli", "0.4.0", vec![]),
                 json_pkg("lumivy", "0.4.0", vec![]),
+                json_pkg("lumivy-axum", "0.4.0", vec![]),
             ]),
         )]);
         check_versions(&root, "0.4.0").expect("valid metadata");
@@ -299,6 +301,7 @@ mod tests {
                 json_pkg("lumivy-a11y", "0.4.0", vec![]),
                 json_pkg("lumivy-cli", "0.4.0", vec![]),
                 json_pkg("lumivy", "0.4.0", vec![]),
+                json_pkg("lumivy-axum", "0.4.0", vec![]),
             ]),
         )]);
         let err = check_versions(&bad_pin, "0.4.0").unwrap_err();
@@ -327,6 +330,7 @@ mod tests {
                 json_pkg("lumivy-a11y", "0.4.0", vec![]),
                 json_pkg("lumivy-cli", "0.4.0", vec![]),
                 json_pkg("lumivy", "0.4.0", vec![]),
+                json_pkg("lumivy-axum", "0.4.0", vec![]),
             ]),
         )]);
         let err = check_versions(&metadata, "0.4.0").unwrap_err();

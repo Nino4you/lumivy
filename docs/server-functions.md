@@ -141,6 +141,8 @@ let user = block_on(ctx.scope(current_user()));
 
 ## Wiring the server
 
+With axum, [`lumivy-axum`](axum.md) does all of this.
+
 Collect the routes in `ServerFns`. For a request below `/_lumivy/fn/`, create a
 `ServerContext` and pass it to `ServerFns::respond`. It returns a `Send` future
 with status, headers and body. Any HTTP stack works:
