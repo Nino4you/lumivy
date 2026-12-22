@@ -13,6 +13,7 @@
 - [Signals, scopes and resources](docs/reactivity.md)
 - [Views and server rendering](docs/views.md)
 - [Async SSR streaming](docs/streaming.md)
+- [Title and meta tags](docs/head.md)
 - [Routing and navigation](docs/routing.md)
 - [WASM and hydration](docs/wasm-and-hydration.md)
 - [Internationalization](docs/i18n.md)
