@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nav_link_prefix` stays active below its target, `query_all` returns repeated
   query keys, `Router::focus_on_navigate` moves the focus after a page change
   and `Router::check_start` runs the guards for the start path.
+- `lumivy build --hash` puts a content hash into the names of the main JS and
+  WASM files, updates `index.html` and writes `assets.json`.
 - `StreamOptions::nonce` puts a CSP nonce on the inline scripts of a stream.
 
 ### Security
@@ -76,6 +78,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/docs#intro` matched no route.
 - A guard that blocks the back button returned the wrong history entry.
 - `nav_link` was inactive on `/docs/` for a link to `/docs`.
+- `lumivy build --release` and `--split` ignored `rustflags` from
+  `.cargo/config.toml`.
+- `lumivy build` removes assets from the output folder that were deleted in the
+  project, and warns clearly when `wasm-opt` fails.
+- `lumivy dev` sends the right type for JPEG, WebP, icons, fonts, media and
+  more, and finds files with spaces or umlauts in their names.
 - A `show` or `dyn_view` region whose signal changed while the page was being
   built or hydrated kept the old content.
 - An island whose component is registered after `islands().start()` hydrates

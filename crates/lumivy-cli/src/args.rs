@@ -41,6 +41,8 @@ pub(crate) struct BuildOpts {
     pub(crate) breakdown: bool,
     /// Move `#[lazy]` bodies into chunks (`lumivy build --split`).
     pub(crate) split: bool,
+    /// Put a content hash into the names of the main JS and WASM files.
+    pub(crate) hash: bool,
 }
 
 pub(crate) fn help() -> String {
@@ -71,6 +73,7 @@ OPTIONS
   --no-opt                Skip wasm-opt
   --breakdown             build: show code bytes per crate and the largest functions
   --split                 build: move #[lazy] functions into chunks loaded on demand
+  --hash                  build: content hash in the main JS and WASM names, for long caching
   --json                  One JSON result on stdout, except for dev
   -h, --help              Show help
   -V, --version           Show version
@@ -132,6 +135,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Cmd, String> {
                 || build.no_opt
                 || build.breakdown
                 || build.split
+                || build.hash
                 || build.out_dir.is_some()
             {
                 return Err("check accepts --example or --manifest-path, --wasm and --json".into());
@@ -176,10 +180,11 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Cmd, String> {
         "build" => Ok(Cmd::Build(parse_build_opts(&args[1..])?)),
         "dev" => {
             let (dev, rest) = parse_dev_flags(&args[1..])?;
-            Ok(Cmd::Dev {
-                build: parse_build_opts(&rest)?,
-                dev,
-            })
+            let build = parse_build_opts(&rest)?;
+            if build.hash {
+                return Err("--hash is for `lumivy build` only".into());
+            }
+            Ok(Cmd::Dev { build, dev })
         }
         other => Err(format!("unknown command `{other}` (try --help)")),
     }
@@ -233,6 +238,7 @@ fn parse_build_opts(args: &[String]) -> Result<BuildOpts, String> {
         no_opt: false,
         breakdown: false,
         split: false,
+        hash: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -262,6 +268,7 @@ fn parse_build_opts(args: &[String]) -> Result<BuildOpts, String> {
             "--no-opt" => opts.no_opt = true,
             "--breakdown" => opts.breakdown = true,
             "--split" => opts.split = true,
+            "--hash" => opts.hash = true,
             other => return Err(format!("unknown option `{other}`")),
         }
         i += 1;
@@ -302,6 +309,7 @@ mod tests {
                 no_opt: true,
                 breakdown: false,
                 split: false,
+                hash: false,
             })
         );
         assert_eq!(
@@ -315,6 +323,7 @@ mod tests {
                     no_opt: false,
                     breakdown: false,
                     split: false,
+                    hash: false,
                 },
                 dev: DevFlags {
                     port: Some(9090),
@@ -346,6 +355,11 @@ mod tests {
         );
         assert!(parse_args(&s(&["release", "--unknown"])).is_err());
         assert!(parse_args(&s(&["build", "--port", "1"])).is_err());
+        assert!(matches!(
+            parse_args(&s(&["build", "--hash"])).unwrap(),
+            Cmd::Build(BuildOpts { hash: true, .. })
+        ));
+        assert!(parse_args(&s(&["dev", "--hash"])).is_err());
         assert!(parse_args(&s(&["unknown"])).is_err());
     }
 }

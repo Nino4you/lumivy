@@ -35,6 +35,11 @@ jobs:
           components: miri, rust-src
       - name: Miri (lumivy-core)
         run: cargo +nightly miri test --locked -p lumivy-core
+      - name: Miri (view, web on the native DOM, router)
+        env:
+          # Some tests read files, and some end with live signals on purpose.
+          MIRIFLAGS: -Zmiri-disable-isolation -Zmiri-ignore-leaks
+        run: cargo +nightly miri test --locked -p lumivy-view -p lumivy-web -p lumivy-router --lib --tests
 
   semver:
     runs-on: ubuntu-latest
@@ -45,12 +50,12 @@ jobs:
         with:
           fetch-depth: 0
       - name: Fetch baseline tag
-        run: git fetch --force origin refs/tags/v0.3.0:refs/tags/v0.3.0
-      - name: Check public lumivy API against v0.3.0
+        run: git fetch --force origin refs/tags/v0.4.0:refs/tags/v0.4.0
+      - name: Check public lumivy API against v0.4.0
         uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
           package: lumivy
-          baseline-rev: v0.3.0
+          baseline-rev: v0.4.0
 
   ci:
     runs-on: ubuntu-latest

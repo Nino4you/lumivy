@@ -261,7 +261,7 @@ pub static EN: Text = Text {
     spec: [
         SpecRow { metric: "Signal write that reaches one effect", value: "~6.1 ns", note: "Exactly one effect run per write" },
         SpecRow { metric: "Write inside batch(), per set", value: "~2.9 ns", note: "One run per batch" },
-        SpecRow { metric: "Diamond dependency, per set", value: "~27.1 ns", note: "No glitches, exact run counts" },
+        SpecRow { metric: "Diamond dependency, per set", value: "~27.1 ns", note: "One effect run with both values" },
         SpecRow { metric: "Server render of 100 dynamic nodes", value: "~2.3 µs", note: "1 heap allocation" },
         SpecRow { metric: "Router lookup that misses", value: "~10–36 ns", note: "0 heap allocations" },
         SpecRow { metric: "Create 1,000 keyed rows in Chromium", value: "5.0 ms", note: "Median of 3 runs" },
@@ -359,7 +359,7 @@ pub static DE: Text = Text {
     spec: [
         SpecRow { metric: "Signal-Schreiben, das einen Effekt erreicht", value: "~6,1 ns", note: "Genau ein Effektlauf pro Schreiben" },
         SpecRow { metric: "Schreiben in batch(), pro Set", value: "~2,9 ns", note: "Ein Lauf pro Batch" },
-        SpecRow { metric: "Rauten-Abhängigkeit, pro Set", value: "~27,1 ns", note: "Keine Glitches, exakte Laufzahlen" },
+        SpecRow { metric: "Rauten-Abhängigkeit, pro Set", value: "~27,1 ns", note: "Ein Effektlauf mit beiden Werten" },
         SpecRow { metric: "Server-Rendering von 100 dynamischen Knoten", value: "~2,3 µs", note: "1 Heap-Allokation" },
         SpecRow { metric: "Router-Suche ohne Treffer", value: "~10–36 ns", note: "0 Heap-Allokationen" },
         SpecRow { metric: "1.000 Zeilen mit Schlüssel anlegen (Chromium)", value: "5,0 ms", note: "Median aus 3 Läufen" },

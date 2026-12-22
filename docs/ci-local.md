@@ -10,6 +10,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
 cargo +nightly miri test --locked -p lumivy-core
+MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-ignore-leaks" cargo +nightly miri test --locked -p lumivy-view -p lumivy-web -p lumivy-router --lib --tests
 cargo doc --locked --workspace --no-deps
 cargo build -p lumivy-demo --lib --target wasm32-unknown-unknown --profile wasm-release
 cargo package --workspace --exclude lumivy-demo --locked
@@ -18,7 +19,7 @@ cargo package --workspace --exclude lumivy-demo --locked
 Miri needs a nightly toolchain with `miri` and `rust-src` components
 (`rustup toolchain install nightly --component miri --component rust-src`).
 The API compatibility report uses `cargo semver-checks --package lumivy
---baseline-rev v0.3.0`; it is informational and does not block CI.
+--baseline-rev v0.4.0`; it is informational and does not block CI.
 The package check expects a clean working tree. To verify an unpublished
 local edit, add `--allow-dirty`. This command builds archives locally.
 

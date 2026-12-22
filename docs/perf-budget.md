@@ -17,7 +17,7 @@ Latest measured release results (Windows x86_64):
 |---|---|---|---|
 | `signal_single` (`Signal<u32>` -> `Effect`) | ~6.1 ns/set | <= 1,000 ns/set; exact 1 run/set | `bench_signals`, `bench_all` |
 | `signal_batch_100` (100 sets in `batch()`) | ~2.9 ns/set | 1 coalesced run per batch | `bench_signals`, `bench_all` |
-| `signal_diamond` (`A -> B(2A) + C(100A) -> E`) | ~27.1 ns/set | glitch-free; exact run counts | `bench_signals`, `diamond.rs` |
+| `signal_diamond` (`A -> B(2A) + C(100A) -> E`) | ~27.1 ns/set | one consistent effect run; exact run counts | `bench_signals`, `diamond.rs` |
 | `signal_large_batch_500` | ~4.6 us/batch | single flush per batch | `bench_all`, `perf_and_ergonomics.rs` |
 | `signal_disposed_1000` (999 disposed + 1 live) | ~5.6 ns/set | dead subscribers pruned lazily | `bench_all`, `perf_and_ergonomics.rs` |
 | `signal_fanout_100` / `signal_fanout_1000` | ~494 ns / ~5.4 us | zero per-set heap allocs on fanout | `bench_all`, `perf_and_ergonomics.rs` |
