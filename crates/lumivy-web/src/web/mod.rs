@@ -20,10 +20,11 @@ mod template;
 
 use crate::backend::{svg_ns_for, DomBackend, NsGuard, RowEntry};
 use crate::hydrate::{hydrate_view, text_prefix_len};
+use crate::origin::{with_element_origin, with_template_origin};
 use crate::Mount;
 use bindings::wire_element_bindings;
 use bridge::ArenaRef;
-use lumivy_core::{__Buf, __FastCell, __hold_effects, Effect, Scope, Signal};
+use lumivy_core::{__Buf, __FastCell, __building, __hold_effects, Effect, Scope, Signal};
 use lumivy_view::{AsyncSuspenseView, DynamicText, Element, View};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -132,9 +133,9 @@ impl DomBackend for WebDom {
                     }
                 }
                 View::Element(e) => {
-                    if let Some(root_ref) =
+                    if let Some(root_ref) = with_element_origin(e, || {
                         template::try_instantiate_in_batch(e, self.svg_ns(), scope, true)
-                    {
+                    }) {
                         return vec![root_ref];
                     }
                 }
@@ -368,6 +369,8 @@ impl DomBackend for WebDom {
 }
 
 fn attach_arena<const REUSE: bool>(view: &View, container: &ArenaRef, scope: Scope) {
+    #[cfg(feature = "lens")]
+    lens_overlay::watch();
     let backend = WebDom;
     let prev_svg = backend.set_svg_ns(bridge::is_svg_parent(container.id()));
     if REUSE {
@@ -421,12 +424,14 @@ pub(crate) fn attach_app<const REUSE: bool>(
             "'",
         ]));
     };
+    #[cfg(feature = "lens")]
+    lens_overlay::watch();
     let root = Mount::root();
     #[cfg(feature = "lens")]
     if REUSE {
         lumivy_core::lens::reset_hydration_report();
     }
-    let view = root.scope.run(build);
+    let view = root.scope.run(|| __building(build));
     if REUSE {
         attach_arena::<true>(&view, &container, root.scope);
     } else {
@@ -453,6 +458,8 @@ pub(crate) fn attach_app_auto(
     {
         let chunks = split::route_chunks(id);
         if !chunks.is_empty() {
+            #[cfg(feature = "lens")]
+            lens_overlay::watch();
             let root = Mount::root();
             let scope = root.scope;
             let task = stream::spawn_local(async move {
@@ -465,7 +472,7 @@ pub(crate) fn attach_app_auto(
                 }
                 #[cfg(feature = "lens")]
                 lumivy_core::lens::reset_hydration_report();
-                let view = scope.run(build);
+                let view = scope.run(|| __building(build));
                 if scope.is_disposed() {
                     return;
                 }
@@ -477,10 +484,12 @@ pub(crate) fn attach_app_auto(
             return Ok(root);
         }
     }
+    #[cfg(feature = "lens")]
+    lens_overlay::watch();
     let root = Mount::root();
     #[cfg(feature = "lens")]
     lumivy_core::lens::reset_hydration_report();
-    let view = root.scope.run(build);
+    let view = root.scope.run(|| __building(build));
     attach_arena::<true>(&view, &container, root.scope);
     #[cfg(feature = "lens")]
     lens_overlay::install();
@@ -555,7 +564,7 @@ fn mount_into(view: &View, backend: &WebDom, parent_id: u32, scope: Scope) {
             }
         }
         View::Element(e) => {
-            mount_element_impl(e, backend, parent_id, scope);
+            with_element_origin(e, || mount_element_impl(e, backend, parent_id, scope));
         }
         other => {
             for n in build_web(other, backend, scope) {
@@ -668,9 +677,11 @@ fn build_web(view: &View, backend: &WebDom, scope: Scope) -> Vec<ArenaRef> {
             }
             nodes
         }
-        View::Template(tpl) => static_tpl::build_detached(tpl, backend, scope),
+        View::Template(tpl) => {
+            with_template_origin(tpl, || static_tpl::build_detached(tpl, backend, scope))
+        }
         View::AsyncSuspense(s) => build_async(s, backend, scope),
-        View::Element(e) => vec![build_web_element(e, backend, scope)],
+        View::Element(e) => with_element_origin(e, || vec![build_web_element(e, backend, scope)]),
         _ => vec![],
     }
 }

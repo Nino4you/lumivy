@@ -52,6 +52,9 @@ pub struct TemplateView {
     pub first_tag: &'static str,
     pub root_count: u8,
     pub holes: __Buf<TemplateHole>,
+    /// The `view!` call this template belongs to (feature `lens`).
+    #[cfg(feature = "lens")]
+    pub origin: Option<lumivy_core::lens::Origin>,
 }
 
 /// Template overrides for `lumivy dev` (debug builds only). Not part of the

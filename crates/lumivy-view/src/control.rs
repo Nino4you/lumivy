@@ -1,5 +1,5 @@
 use crate::View;
-use lumivy_core::{current_scope, untrack, Resource, ResourceState, Scope, Signal};
+use lumivy_core::{__building, current_scope, untrack, Resource, ResourceState, Scope, Signal};
 use std::fmt;
 use std::rc::Rc;
 
@@ -78,9 +78,9 @@ impl ShowView {
     pub fn build_branch(&self, branch: bool) -> View {
         with_owner(self.inner.owner, || {
             if branch {
-                untrack(&self.inner.when_true)
+                untrack(|| __building(&self.inner.when_true))
             } else if let Some(ref f) = self.inner.when_false {
-                untrack(f)
+                untrack(|| __building(f))
             } else {
                 View::Empty
             }
@@ -125,6 +125,8 @@ trait KeyedListSource {
     fn build_row_at(&self, index: usize) -> View;
     fn for_each_ssr(&self, f: &mut dyn FnMut(View));
     fn len_untracked(&self) -> usize;
+    #[cfg(feature = "lens")]
+    fn lens_unchanged(&self, rows: usize);
 }
 
 /// Type-erased reactive keyed list created by [`for_each`] or [`keyed_list`].
@@ -153,6 +155,13 @@ impl KeyedListView {
         self.0.for_each_ssr(f);
     }
 
+    /// Tell Lens that all `rows` keys were compared and none changed.
+    #[cfg(feature = "lens")]
+    #[doc(hidden)]
+    pub fn __lens_unchanged(&self, rows: usize) {
+        self.0.lens_unchanged(rows);
+    }
+
     #[inline]
     pub(crate) fn len_untracked(&self) -> usize {
         self.0.len_untracked()
@@ -162,6 +171,8 @@ impl KeyedListView {
 struct ForEachSource<T, K, KF, RF> {
     owner: Option<Scope>,
     items: Signal<Vec<T>>,
+    #[cfg(feature = "lens")]
+    origin: lumivy_core::lens::Origin,
     key: KF,
     render: Rc<RF>,
     _phantom: std::marker::PhantomData<K>,
@@ -202,7 +213,7 @@ where
     fn build_row_at(&self, index: usize) -> View {
         let item = self.items.with_untracked(|vec| vec[index].clone());
         // A plain read in a row must not subscribe the whole list.
-        untrack(|| (self.render)(item))
+        untrack(|| __building(|| (self.render)(item)))
     }
 
     fn for_each_ssr(&self, f: &mut dyn FnMut(View)) {
@@ -218,10 +229,16 @@ where
     fn len_untracked(&self) -> usize {
         self.items.with_untracked(Vec::len)
     }
+
+    #[cfg(feature = "lens")]
+    fn lens_unchanged(&self, rows: usize) {
+        lumivy_core::lens::record_unchanged_list(self.origin, rows, true);
+    }
 }
 
 /// Reactive keyed list over `Signal<Vec<T>>`. Only newly added keys invoke
 /// `render`; removed keys dispose their subtree scope; reorders move DOM nodes.
+#[cfg_attr(feature = "lens", track_caller)]
 pub fn for_each<T: Clone + 'static, K: Into<Key> + 'static>(
     items: Signal<Vec<T>>,
     key: impl Fn(&T) -> K + 'static,
@@ -230,6 +247,8 @@ pub fn for_each<T: Clone + 'static, K: Into<Key> + 'static>(
     View::KeyedList(KeyedListView(Rc::new(ForEachSource {
         owner: current_scope(),
         items,
+        #[cfg(feature = "lens")]
+        origin: lumivy_core::lens::Origin::caller(),
         key,
         render: Rc::new(render),
         _phantom: std::marker::PhantomData,
@@ -239,6 +258,8 @@ pub fn for_each<T: Clone + 'static, K: Into<Key> + 'static>(
 struct KeyedSignalListSource<T, K, KF, RF> {
     owner: Option<Scope>,
     source: Signal<Vec<Signal<T>>>,
+    #[cfg(feature = "lens")]
+    origin: lumivy_core::lens::Origin,
     key: KF,
     row: Rc<RF>,
     _phantom: std::marker::PhantomData<K>,
@@ -277,7 +298,7 @@ where
 
     fn build_row_at(&self, index: usize) -> View {
         let row_sig = self.source.with_untracked(|vec| vec[index]);
-        untrack(|| (self.row)(row_sig))
+        untrack(|| __building(|| (self.row)(row_sig)))
     }
 
     fn for_each_ssr(&self, f: &mut dyn FnMut(View)) {
@@ -293,11 +314,17 @@ where
     fn len_untracked(&self) -> usize {
         self.source.with_untracked(Vec::len)
     }
+
+    #[cfg(feature = "lens")]
+    fn lens_unchanged(&self, rows: usize) {
+        lumivy_core::lens::record_unchanged_list(self.origin, rows, false);
+    }
 }
 
 /// Reactive keyed list over `Signal<Vec<Signal<T>>>` (signal-per-row pattern):
 /// mutating a row's inner fields updates only that row's bindings without
 /// re-running the list reconciler.
+#[cfg_attr(feature = "lens", track_caller)]
 pub fn keyed_list<T: 'static, K: Into<Key> + 'static>(
     source: Signal<Vec<Signal<T>>>,
     key: impl Fn(&T) -> K + 'static,
@@ -306,6 +333,8 @@ pub fn keyed_list<T: 'static, K: Into<Key> + 'static>(
     View::KeyedList(KeyedListView(Rc::new(KeyedSignalListSource {
         owner: current_scope(),
         source,
+        #[cfg(feature = "lens")]
+        origin: lumivy_core::lens::Origin::caller(),
         key,
         row: Rc::new(row),
         _phantom: std::marker::PhantomData,
@@ -324,7 +353,7 @@ impl DynamicView {
     /// Evaluate view closure with tracking (for live DOM updates).
     #[inline]
     pub fn build(&self) -> View {
-        with_owner(self.owner, &*self.f)
+        with_owner(self.owner, || __building(&*self.f))
     }
 
     /// Evaluate view closure without subscribing (for SSR).

@@ -670,6 +670,7 @@ pub mod __view_convert {
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn tpl_view(
         html: &'static str,
         walk: &'static [u8],
@@ -683,6 +684,8 @@ pub mod __view_convert {
             first_tag,
             root_count,
             holes,
+            #[cfg(feature = "lens")]
+            origin: Some(lumivy_core::lens::Origin::caller()),
         })
     }
 
@@ -690,6 +693,7 @@ pub mod __view_convert {
     /// template's key, and `lumivy dev` may swap HTML and walk for edited ones.
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn tpl_view_hot(
         file: &'static str,
         line: u32,

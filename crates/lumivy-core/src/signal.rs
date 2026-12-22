@@ -65,7 +65,7 @@ fn panic_borrow_overflow() -> ! {
 
 #[cold]
 #[inline(never)]
-#[cfg_attr(not(target_arch = "wasm32"), track_caller)]
+#[cfg_attr(any(not(target_arch = "wasm32"), feature = "lens"), track_caller)]
 fn panic_freed() -> ! {
     #[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
     trap_wasm();
@@ -86,13 +86,21 @@ fn settle(header: &SignalHeader, gen: u32) -> bool {
 /// [`settle`], then subscribe whoever is running. Panics if the signal was freed.
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-#[cfg_attr(not(target_arch = "wasm32"), track_caller)]
+#[cfg_attr(any(not(target_arch = "wasm32"), feature = "lens"), track_caller)]
 fn settle_tracked(header: &SignalHeader, gen: u32) {
     if !settle(header, gen) {
         panic_freed();
     }
     // SAFETY: a signal box never outlives its runtime.
-    unsafe { &*header.rt }.track(header);
+    let rt = unsafe { &*header.rt };
+    #[cfg(feature = "lens")]
+    crate::lens::watch::read(
+        header as *const SignalHeader as usize,
+        std::panic::Location::caller().into(),
+        rt.current_comp.get() != NONE_KEY,
+        rt.current_scope.get(),
+    );
+    rt.track(header);
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
@@ -210,7 +218,7 @@ impl<T> Signal<T> {
 
     /// The signal's box, up to date; panics if the signal was freed.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
+    #[cfg_attr(any(not(target_arch = "wasm32"), feature = "lens"), track_caller)]
     fn live(&self) -> &SignalBox<T> {
         if !settle(self.header(), self.gen) {
             panic_freed();
@@ -241,7 +249,7 @@ impl<T> Signal<T> {
 
     /// Like [`Signal::live`], and subscribes whoever is running.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
+    #[cfg_attr(any(not(target_arch = "wasm32"), feature = "lens"), track_caller)]
     fn live_tracked(&self) -> &SignalBox<T> {
         settle_tracked(self.header(), self.gen);
         // SAFETY: as in `live`.
@@ -249,9 +257,10 @@ impl<T> Signal<T> {
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(feature = "lens", track_caller)]
     fn notify_all(&self) {
         #[cfg(feature = "lens")]
-        crate::lens::signal_set(self.ptr as usize);
+        crate::lens::signal_set(self.ptr as usize, Some(std::panic::Location::caller()));
         let header = self.header();
         // SAFETY: a signal box never outlives its runtime.
         unsafe { &*header.rt }.notify(header);
@@ -261,6 +270,7 @@ impl<T> Signal<T> {
     /// receives `&T` instead of a clone. The closure runs under the
     /// borrow — do not `set`/`update` this signal inside it.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let sb = self.live_tracked();
         let _guard = BorrowGuard::new(&sb.header.borrow);
@@ -283,6 +293,7 @@ impl<T> Signal<T> {
     /// named write (besides [`Signal::update`]) for `T` without
     /// `PartialEq`.
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn set_always(&self, v: T) {
         if !settle(self.header(), self.gen) {
             return;
@@ -302,6 +313,7 @@ impl<T> Signal<T> {
 
     /// Mutate in place; always notifies, even if nothing changed.
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         if !settle(self.header(), self.gen) {
             return;
@@ -325,6 +337,7 @@ impl<T> Signal<T> {
         let f = crate::lens::wrap_run(
             crate::lens::RunKind::Effect,
             std::panic::Location::caller(),
+            Some(self.ptr as usize),
             f,
         );
         if !settle(self.header(), self.gen) {
@@ -347,6 +360,7 @@ impl<T> Signal<T> {
         let f = crate::lens::wrap_run(
             crate::lens::RunKind::Effect,
             std::panic::Location::caller(),
+            Some(self.ptr as usize),
             f,
         );
         if !settle(self.header(), self.gen) {
@@ -363,6 +377,7 @@ impl<T> Signal<T> {
 impl<T: Clone> Signal<T> {
     /// Current value. Inside an [`Effect`](crate::Effect) this subscribes the effect.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn get(&self) -> T {
         let sb = self.live_tracked();
         let b = sb.header.borrow.get();
@@ -399,6 +414,7 @@ impl<T: PartialEq> Signal<T> {
     /// with [`Signal::set_always`]. `PartialEq` runs under a borrow:
     /// a custom `eq` must not touch this same signal.
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn set(&self, v: T) {
         if settle(self.header(), self.gen) && self.replace(v) {
             self.notify_all();
@@ -410,7 +426,7 @@ impl<T: PartialEq> Signal<T> {
     pub(crate) fn store(&self, v: T) {
         if self.replace(v) {
             #[cfg(feature = "lens")]
-            crate::lens::signal_set(self.ptr as usize);
+            crate::lens::signal_set(self.ptr as usize, None);
             let header = self.header();
             // SAFETY: a signal box never outlives its runtime.
             unsafe { &*header.rt }.mark(header);

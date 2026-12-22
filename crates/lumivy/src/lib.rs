@@ -259,6 +259,7 @@ mod wasm_facade {
     }
 
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn el(tag: &str) -> ElementBuilder {
         __hooks::enable_element();
         __hooks::enable_rich_bindings();
@@ -367,6 +368,7 @@ mod wasm_facade {
     }
 
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn for_each<T: Clone + 'static, K: Into<Key> + 'static>(
         items: Signal<Vec<T>>,
         key: impl Fn(&T) -> K + 'static,
@@ -377,6 +379,7 @@ mod wasm_facade {
     }
 
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn keyed_list<T: 'static, K: Into<Key> + 'static>(
         source: Signal<Vec<Signal<T>>>,
         key: impl Fn(&T) -> K + 'static,
@@ -429,7 +432,7 @@ pub use lazy::{lazy_view, preload_chunk};
 pub mod testing;
 
 /// Lumivy Lens: origins and traces of reactive work. Needs the `lens`
-/// feature; see [`lens::trace`].
+/// feature; see [`lens::trace`] and [`lens::doctor`].
 #[cfg(feature = "lens")]
 pub use lumivy_core::lens;
 
@@ -456,6 +459,36 @@ macro_rules! assert_updates {
         $crate::testing::__assert_updates(&$mount, stringify!($action), __expected, || {
             $action;
         });
+    }};
+}
+
+/// Run an expression and panic if [`lens::doctor`] finds a mistake in the
+/// reactivity it sets off. Hints do not count. Returns the value of the
+/// expression. Needs the `lens` feature.
+///
+/// ```rust
+/// use lumivy::{assert_healthy, signal, testing, view};
+///
+/// let count = signal(0);
+/// let ui = testing::mount(&view! {
+///     <button id="inc" on:click={move || count.update(|n| *n += 1)}>"+"</button>
+///     <p>{count}</p>
+/// });
+/// assert_healthy!(ui.click("inc")).unwrap();
+/// ```
+#[cfg(feature = "lens")]
+#[macro_export]
+macro_rules! assert_healthy {
+    ($action:expr $(,)?) => {{
+        let (__out, __report) = $crate::lens::doctor::check(|| $action);
+        if __report.warnings().next().is_some() {
+            panic!(
+                "lens doctor found mistakes in `{}`:\n{}",
+                stringify!($action),
+                __report
+            );
+        }
+        __out
     }};
 }
 

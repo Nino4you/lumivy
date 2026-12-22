@@ -1,3 +1,4 @@
+use super::findings::Findings;
 use super::report::{Check, Report};
 use std::path::Path;
 use std::process::Command;
@@ -13,6 +14,7 @@ fn tool(program: &'static str, hint: &str) -> Check {
         name: program,
         ok,
         output,
+        findings: Vec::new(),
     }
 }
 
@@ -73,6 +75,7 @@ pub fn doctor(wasm: bool, json: bool) -> Report {
             } else {
                 format!("rustup target add {TARGET}")
             },
+            findings: Vec::new(),
         });
         checks.push(bindgen());
     }
@@ -84,9 +87,10 @@ pub fn doctor(wasm: bool, json: bool) -> Report {
     Report::checks(&checks)
 }
 
-pub fn run(manifest: &Path, wasm: bool, json: bool) -> Result<Report, String> {
+pub fn run(manifest: &Path, wasm: bool, doctor: bool, json: bool) -> Result<Report, String> {
     let mut checks = Vec::new();
     let mut totals = None;
+    let findings = doctor.then(Findings::new);
     for (name, args) in [
         ("native", &["test"][..]),
         ("wasm", &["check", "--lib", "--target", TARGET][..]),
@@ -96,6 +100,9 @@ pub fn run(manifest: &Path, wasm: bool, json: bool) -> Result<Report, String> {
         }
         let mut cmd = Command::new("cargo");
         cmd.args(args).arg("--manifest-path").arg(manifest);
+        if let Some(findings) = findings.as_ref().filter(|_| name == "native") {
+            findings.collect_from(&mut cmd);
+        }
         let err = |e| format!("cannot run cargo {name}: {e}");
         let (ok, output) = if json {
             let result = cmd
@@ -114,7 +121,20 @@ pub fn run(manifest: &Path, wasm: bool, json: bool) -> Result<Report, String> {
         } else {
             (cmd.status().map_err(err)?.success(), String::new())
         };
-        checks.push(Check { name, ok, output });
+        checks.push(Check {
+            name,
+            ok,
+            output,
+            findings: Vec::new(),
+        });
+        // Also after a failed test: a finding may be the reason.
+        if let Some(findings) = findings.as_ref().filter(|_| name == "native") {
+            let check = findings.check();
+            if !json {
+                check.print();
+            }
+            checks.push(check);
+        }
         if !ok {
             break;
         }

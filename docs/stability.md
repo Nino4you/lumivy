@@ -72,6 +72,7 @@ change, and what has to happen before 1.0 freezes the API.
 | Provisional | `server::context`, `ServerContext`, `Cookie`, `ServerFns::respond` — new after 0.4 |
 | Provisional | `testing::mount`, `TestMount`, `DomOps`, `assert_updates!` — new in 0.4 |
 | Provisional | `lens` (feature `lens`): `trace`, `Trace`, `TraceEvent`, `Origin`, `RunKind`, `with_binding_origin`, `Element::origin`, `TestMount::trace` — new in 0.4 |
+| Provisional | `lens::doctor` (`check`, `Report`, `Finding`, `Code`, `Severity`), `assert_healthy!`, `TemplateView::origin` (feature `lens`) — new after 0.4. The `LUM` codes keep their meaning |
 
 ### `lumivy-axum`
 

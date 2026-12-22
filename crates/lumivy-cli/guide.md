@@ -585,5 +585,8 @@ Diagnose common compile errors and stale UI.
   `class:active={enabled}` for a boolean toggle.
 - If a click does nothing, check the `Mount` lifetime and confirm the
   displayed expression reads its signal inside a binding.
+- If the page shows an old value or updates too much, run
+  `lumivy check --doctor` with a test that uses `testing::mount`, or
+  `lumivy dev --lens` in the browser. Lens Doctor names the line and the fix.
 - If bundling reports a schema mismatch, match `wasm-bindgen-cli` to the
   `wasm-bindgen` version in the application's `Cargo.lock`.

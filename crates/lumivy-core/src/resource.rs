@@ -203,6 +203,11 @@ impl<T: 'static, E: 'static> ResourceSetter<T, E> {
         if self.is_stale() {
             return;
         }
+        #[cfg(feature = "lens")]
+        return crate::lens::watch::resolving(self.state_key, || {
+            self.state.set_always(ResourceState::Ready(value));
+        });
+        #[cfg(not(feature = "lens"))]
         self.state.set_always(ResourceState::Ready(value));
     }
 
@@ -243,12 +248,14 @@ impl<T, E> Clone for Resource<T, E> {
 impl<T: 'static, E: 'static> Resource<T, E> {
     /// Borrow the current [`ResourceState`] reactively.
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn with_state<R>(&self, f: impl FnOnce(&ResourceState<T, E>) -> R) -> R {
         self.state.with(f)
     }
 
     /// Reactive loading check (`true` while in [`ResourceState::Loading`]).
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn loading(&self) -> bool {
         self.state.with(|s| matches!(s, ResourceState::Loading))
     }
@@ -296,6 +303,7 @@ impl<T: 'static, E: 'static> Resource<T, E> {
 impl<T: Clone + 'static, E: Clone + 'static> Resource<T, E> {
     /// Read the current [`ResourceState`] reactively.
     #[inline]
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn state(&self) -> ResourceState<T, E> {
         self.state.get()
     }
@@ -303,6 +311,7 @@ impl<T: Clone + 'static, E: Clone + 'static> Resource<T, E> {
 
 impl<T: Clone + 'static, E: 'static> Resource<T, E> {
     /// Reactive `Some(T)` when [`ResourceState::Ready`], else `None`.
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn ready(&self) -> Option<T> {
         self.state.with(|s| match s {
             ResourceState::Ready(v) => Some(v.clone()),
@@ -313,6 +322,7 @@ impl<T: Clone + 'static, E: 'static> Resource<T, E> {
 
 impl<T: 'static, E: Clone + 'static> Resource<T, E> {
     /// Reactive `Some(E)` when [`ResourceState::Error`], else `None`.
+    #[cfg_attr(feature = "lens", track_caller)]
     pub fn error(&self) -> Option<E> {
         self.state.with(|s| match s {
             ResourceState::Error(e) => Some(e.clone()),
@@ -324,6 +334,7 @@ impl<T: 'static, E: Clone + 'static> Resource<T, E> {
 /// Create a reactive resource driven by `source()`. Whenever signals read inside
 /// `source()` change (or `refetch()` is called), the resource enters `Loading` and
 /// invokes `fetcher(src, setter)`.
+#[cfg_attr(feature = "lens", track_caller)]
 pub fn create_resource<S, T, E>(
     source: impl Fn() -> S + 'static,
     fetcher: impl Fn(S, ResourceSetter<T, E>) + 'static,
@@ -339,6 +350,7 @@ where
 /// Create a reactive resource pre-seeded with `initial`. When `Some(...)` is
 /// supplied, the initial `fetcher` call is skipped while still subscribing to
 /// `source()` so subsequent dependency changes or [`Resource::refetch`] trigger fetches.
+#[cfg_attr(feature = "lens", track_caller)]
 pub fn create_resource_with_initial<S, T, E>(
     initial: Option<Result<T, E>>,
     source: impl Fn() -> S + 'static,
@@ -369,6 +381,8 @@ where
         });
     }
     let mut skip_initial = has_initial;
+    #[cfg(feature = "lens")]
+    let mut first_fetch = !has_initial;
 
     let comp = spawn_computation_key(move || {
         let _ = refetch_tick.get();
@@ -403,6 +417,13 @@ where
             life_gen,
             my_version: next_ver,
         };
+        #[cfg(feature = "lens")]
+        let _fetching = {
+            if std::mem::take(&mut first_fetch) {
+                crate::lens::watch::first_fetch(state_key);
+            }
+            crate::lens::watch::fetching()
+        };
         untrack(|| fetcher(src, setter));
     });
 
@@ -424,6 +445,7 @@ where
 /// text of a string entry, or the raw JSON of any other entry. For types that
 /// implement [`Transfer`](crate::Transfer), prefer
 /// [`create_hydrated_transfer_resource`], which needs no decoder.
+#[cfg_attr(feature = "lens", track_caller)]
 pub fn create_hydrated_resource<S, T, E>(
     key: &str,
     source: impl Fn() -> S + 'static,
@@ -465,6 +487,7 @@ where
 /// });
 /// assert!(client.is_empty());
 /// ```
+#[cfg_attr(feature = "lens", track_caller)]
 pub fn create_hydrated_transfer_resource<S, T, E>(
     key: &str,
     source: impl Fn() -> S + 'static,

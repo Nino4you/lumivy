@@ -18,6 +18,8 @@
 - **Title and meta tags from views**: `head::title`, `head::meta`, `head::property` and `head::link` work in every component and route page, on the server, with streaming, during hydration and on client navigation. See [head.md](head.md).
 - **axum adapter**: the optional crate `lumivy-axum` streams pages with their title and meta tags, answers server functions and serves the built files. `examples/fullstack-app` runs on it. See [axum.md](axum.md).
 
+- **Lens Doctor**: Lens now also says what is wrong with an app's reactivity, on which line and how to fix it. Seven rules with stable codes, in tests (`assert_healthy!`), for all existing tests (`lumivy check --doctor`, also as JSON for coding agents) and in the page (`lumivy dev --lens`). See [lens.md](lens.md#lens-doctor).
+
 ## Completed (0.4.0, 17 December 2026)
 
 - **Lumivy Lens**: see why the UI updated. Update contracts (`testing::mount`, `DomOps`, `assert_updates!`) check the DOM operations one interaction causes. The `lens` feature (off by default, zero cost without it) records which signals changed and which effects, computeds and bindings ran, each with its source line, down to the `view!` tag that built the element. In the browser an overlay highlights every changed element and counts the DOM updates since the last input (Alt+Shift+L). See [lens.md](lens.md).

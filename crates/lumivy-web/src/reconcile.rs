@@ -101,6 +101,8 @@ pub(crate) fn reconcile_keyed_rows<B: DomBackend>(
         prefix += 1;
     }
     if prefix == old_len && prefix == new_len {
+        #[cfg(feature = "lens")]
+        kl.__lens_unchanged(new_len);
         let mut st = state_eff.borrow_mut();
         st.rows = old_rows;
         st.keys_buf = keys_buf;

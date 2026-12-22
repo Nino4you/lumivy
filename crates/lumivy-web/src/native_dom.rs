@@ -5,6 +5,7 @@
 
 use crate::backend::{svg_ns_for, DomBackend, MountQueue, NsGuard, RowEntry};
 use crate::hydrate::text_prefix_len;
+use crate::origin::with_element_origin;
 use crate::reconcile::{mount_dynamic_view, mount_keyed_list, mount_show};
 use lumivy_core::{Effect, Scope, Signal};
 use lumivy_view::{is_aria_bool_attr, AttrValue, DynamicText, Element, View};
@@ -70,15 +71,6 @@ fn listeners_base(tag: String) -> Element {
     let mut el = lumivy_view::__view_convert::el_new("");
     el.tag = tag;
     el
-}
-
-// Effects created while building `e` report its `view!` call (feature `lens`).
-#[inline]
-fn with_element_origin<R>(_e: &Element, f: impl FnOnce() -> R) -> R {
-    #[cfg(feature = "lens")]
-    return lumivy_core::lens::with_binding_origin(_e.origin, f);
-    #[cfg(not(feature = "lens"))]
-    f()
 }
 
 fn listeners_of(e: &Element) -> Option<Element> {

@@ -570,6 +570,79 @@ def lens(page, dist):
     print("ok: lens overlay counts and highlights updates")
 
 
+DOCTOR_APP = """use lumivy::{for_each, signal, view, View};
+
+pub fn app() -> View {
+    let todos = signal(vec![(1u32, "open"), (2, "open")]);
+    let first = signal(1);
+    let last = signal(1);
+    view! {
+        <main>
+            <button id="done" on:click={move || todos.update(|t| t[0].1 = "done")}>"done"</button>
+            <button id="both" on:click={move || { first.set(2); last.set(2); }}>"both"</button>
+            <p>{move || format!("{} {}", first.get(), last.get())}</p>
+            <ul>{for_each(todos, |t| t.0, move |t| {
+                let now = first.get();
+                view! { <li>{t.1} {now}</li> }
+            })}</ul>
+        </main>
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    lumivy::mount_app("app", app).unwrap().forget();
+}
+"""
+DOCTOR_TEST = """#[test]
+fn clicks() {
+    let ui = lumivy::testing::mount(&%s::app());
+    ui.click("done").unwrap();
+    ui.click("both").unwrap();
+}
+"""
+
+
+def doctor(page, binary, root):
+    """Lens Doctor names the same mistakes in `check --doctor` and in the page of `dev --lens`."""
+    app = root / "Büro Apps" / "doctor-app"
+    cli(binary, "new", app, "--lumivy-path", "crates/lumivy")
+    (app / "src/lib.rs").write_text(DOCTOR_APP, encoding="utf-8")
+    (app / "tests/app.rs").write_text(DOCTOR_TEST % "doctor_app", encoding="utf-8")
+    report = cli(binary, "check", "--doctor", cwd=app, success=False)
+    native, found = report["checks"]
+    assert native["ok"] and found["name"] == "doctor", report
+    places = [(d["code"], d["line"]) for d in found["diagnostics"]]
+    assert places == [("LUM003", 10), ("LUM004", 12), ("LUM007", 13)], found
+    with open(app.parent / "doctor.log", "w", encoding="utf-8") as log, \
+            subprocess.Popen([binary, "dev", "--lens", "--port", "0"],
+                             env={**os.environ, "CARGO_TARGET_DIR": str(app.parent / "starter-target")},
+                             cwd=app, stdout=subprocess.PIPE, stderr=log, encoding="utf-8") as dev:
+        messages = []
+        listen = lambda m: messages.append(m.text)
+        page.on("console", listen)
+        try:
+            page.goto(dev.stdout.readline().strip().split()[-1])
+            panel = page.locator("[data-lumivy-lens-doctor]")
+            expect(panel).to_be_hidden()
+            page.locator("#done").click()
+            expect(panel).to_contain_text("LUM004 src/lib.rs:12:")
+            page.locator("#both").click()
+            expect(panel).to_contain_text("3 findings")
+            expect(panel).to_contain_text("LUM003 src/lib.rs:10:")
+            expect(panel).to_contain_text("LUM007 src/lib.rs:13:")
+            text = next(m for m in messages if "LUM003" in m)
+            assert "fix: put the writes into one `batch" in text, text
+            # The template that holds the text that ran twice.
+            assert "runs again: src/lib.rs:7:" in text, text
+            page.goto("about:blank")
+        finally:
+            page.remove_listener("console", listen)
+            dev.terminate()
+    print("ok: lens doctor in check and in the page")
+
+
 def lens_fullstack_build(out):
     """Fullstack islands built with the `lens` feature, as wasm-bindgen output."""
     manifest = "examples/fullstack-app/Cargo.toml"
@@ -619,6 +692,9 @@ def lens_islands(page, dist):
             expect(panel).to_contain_text("0 replaced")
             expect(panel).to_contain_text("0 unexpected")
             expect(panel).to_contain_text("1 signal mismatch")
+            doctor_panel = lens_page.locator("[data-lumivy-lens-doctor]")
+            expect(doctor_panel).to_contain_text("1 finding,")
+            expect(doctor_panel).to_contain_text("LUM006")
             text = panel.text_content()
             match = re.search(r"(\d+) reused", text)
             assert match and int(match.group(1)) >= 3, text
@@ -999,6 +1075,7 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
             starter(page, binary, Path(tmp))
+            doctor(page, binary, Path(tmp))
             todo(page, cli(binary, "build", "--example", "todo-app")["out_dir"])
             fullstack_dist = cli(binary, "build", "--example", "fullstack-app", "--split")["out_dir"]
             hydrate(page, fullstack_dist)

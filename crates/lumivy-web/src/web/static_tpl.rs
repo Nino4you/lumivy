@@ -4,6 +4,7 @@ use super::bridge::{self, ArenaRef, BridgeState, BRIDGE, OP_INSTANTIATE_MULTI, O
 use super::delegated;
 use super::hooks;
 use super::{build_web, WebDom};
+use crate::origin::with_template_origin;
 use lumivy_core::{__Buf, Effect, Scope, Signal};
 use lumivy_view::template::walk_op;
 use lumivy_view::{DynamicText, TemplateHole, TemplateView, View};
@@ -249,7 +250,9 @@ pub(super) fn mount_tpl_at(
     });
 
     bridge::flush_ops_direct(&ops, &strs, target_id, ref_id);
-    wire_pending_direct::<false>(pending, backend, scope);
+    with_template_origin(tpl, || {
+        wire_pending_direct::<false>(pending, backend, scope)
+    });
 }
 
 /// Mount a compile-time [`TemplateView`] directly into `parent_id` with zero `Vec` allocations.
@@ -432,6 +435,6 @@ pub(super) fn try_instantiate_in_batch(
         root_ref
     });
 
-    wire_pending_direct::<true>(pending, &WebDom, scope);
+    with_template_origin(tpl, || wire_pending_direct::<true>(pending, &WebDom, scope));
     root_ref
 }

@@ -62,6 +62,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Lens Doctor** (feature `lens`): finds reactivity mistakes and names the
+  line and the fix. Seven rules, `LUM001` to `LUM007`: writes inside effects
+  that run readers again (endless loops panic instead of hanging), effects that
+  write what they read, missing `batch`, lists written without a changed key,
+  resources that load one after the other, hydration mismatches and values
+  read only once. Use `lens::doctor::check` or `assert_healthy!` in tests.
+- `lumivy check --doctor` runs the existing tests with Lens Doctor and reports
+  its findings, also with `--json`. `lumivy dev --lens` shows Lens and its
+  findings in the page.
+- Lens in the browser: bindings report the line of their `view!` or `el` call.
 - New crate `lumivy-axum`: `LumivyApp` turns an app into an axum router that
   streams pages, answers server functions and serves the files of
   `lumivy build`. See `docs/axum.md`.
@@ -117,6 +127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Lens traces no longer report app effects inside list rows and branches as
+  bindings of the element around them.
 - Stacked diamonds of computeds took exponential time: 60 nodes needed four
   million runs, now at most 60.
 - Creating many effects on one signal took quadratic time. 2,000 effects now

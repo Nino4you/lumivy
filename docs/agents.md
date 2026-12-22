@@ -63,7 +63,10 @@ cargo run --quiet
    native event simulation.
 3. Run `lumivy check --json`. On failure, look at the first failing step
    and its `output`. Run `cargo test` to expand compiler messages.
-4. Verify the browser target and bundle. Check real interactions in
+4. Run `lumivy check --doctor --json` when tests mount views with
+   `testing::mount`. It reports reactivity mistakes such as stale list rows or
+   missing batches with the line and a `fix`. See [Lens Doctor](lens.md#lens-doctor).
+5. Verify the browser target and bundle. Check real interactions in
    `lumivy dev` if you changed mounting, focus, history or hydration.
 
 ## Browser prerequisites
@@ -103,7 +106,7 @@ fields. `version` identifies the CLI.
 | `doctor [--wasm]` | `checks` with `name`, `ok` and `output` |
 | `templates` | `templates` array of available names |
 | `new <dir> [--template <name>]` | `directory`, `manifest` and `template` |
-| `check [--wasm]` | `manifest` and `checks` in execution order. Stops after the first failed step |
+| `check [--wasm] [--doctor]` | `manifest` and `checks` in execution order. Stops after the first failed step. `--doctor` adds the check `doctor`, whose `diagnostics` also have `detail`, `fix`, `count` and `related` |
 | `build` | `manifest`, `out_dir`, `js`, `wasm`, final file sizes in `js_bytes` and `wasm_bytes`, and `sizes` (raw and gzip per file plus `initial`). A broken budget sets `ok` to `false` with `error` |
 | Invalid arguments, unreadable manifests or build failures | `error` with the cause. Check stderr for Cargo and bundler output |
 
