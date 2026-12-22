@@ -7,7 +7,7 @@
 
 use crate::backend::{finish_region_update, DomBackend, NsGuard};
 use crate::hydrate::hydrate_view;
-use lumivy_core::Scope;
+use lumivy_core::{__hold_effects, Scope};
 use lumivy_view::{AsyncSuspenseView, ViewThunk};
 use std::cell::RefCell;
 use std::future::Future;
@@ -77,10 +77,13 @@ fn replace<B: DomBackend>(
     let _ns = NsGuard::enter(backend, svg);
     take_region(backend, region);
     let view = sc.run(build);
-    let nodes = sc.run(|| backend.build_view(&view, sc));
-    for n in &nodes {
-        backend.insert_before_anchor(anchor, n, anchor);
-    }
+    let nodes = __hold_effects(|| {
+        let nodes = sc.run(|| backend.build_view(&view, sc));
+        for n in &nodes {
+            backend.insert_before_anchor(anchor, n, anchor);
+        }
+        nodes
+    });
     finish_region_update(backend, anchor);
     let mut r = region.borrow_mut();
     r.scope = Some(sc);
@@ -172,16 +175,18 @@ fn hydrate_between<B: DomBackend>(
     let mut cur = backend
         .next_sibling(start)
         .filter(|n| !backend.same_node(n, end));
-    let nodes = sc.run(|| {
-        if cur.is_none() {
-            let nodes = backend.build_view(&view, sc);
-            for n in &nodes {
-                backend.insert_before_in_parent(parent, n, Some(end));
+    let nodes = __hold_effects(|| {
+        sc.run(|| {
+            if cur.is_none() {
+                let nodes = backend.build_view(&view, sc);
+                for n in &nodes {
+                    backend.insert_before_in_parent(parent, n, Some(end));
+                }
+                nodes
+            } else {
+                hydrate_view(backend, &view, parent, &mut cur, sc)
             }
-            nodes
-        } else {
-            hydrate_view(backend, &view, parent, &mut cur, sc)
-        }
+        })
     });
     clear_until(backend, &mut cur, end);
     backend.flush_mounts();

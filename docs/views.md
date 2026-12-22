@@ -29,7 +29,7 @@ Backed by zero-dependency proc-macro `crates/lumivy-macros`:
 
 `el("button").class("btn").attr("type", "button").bound_bool_attr("disabled", sig).class_toggle("on", move || ok.get()).style_prop("color", move || c.get()).node_ref(nr).on_mount(|| ...).on_click(|| ...).on("contextmenu", |ev| ev.prevent_default()).child("OK").build()`
 
-Tag shorthands live in `lumivy::html`: 110 functions, one per standard HTML element (`div`, `span`, `p`, `button`, `input`, `section`, `table`, ...). `script` and `style` are excluded because SSR escapes text children and those are raw-text elements; use `el("script")` for them, and `el("svg")`/`el("math")` for non-HTML tags. In the browser, `<svg>` and everything inside it (except the content of `<foreignObject>`) is created in the SVG namespace, including nodes that regions (`show`, `dyn_view`, `for_each`, ...) add later.
+Tag shorthands live in `lumivy::html`: 110 functions, one per standard HTML element (`div`, `span`, `p`, `button`, `input`, `section`, `table`, ...). `script` and `style` are excluded because they hold code, not text; use `el("script")` for them (SSR writes their text unescaped), and `el("svg")`/`el("math")` for non-HTML tags. In the browser, `<svg>` and everything inside it (except the content of `<foreignObject>`) is created in the SVG namespace, including nodes that regions (`show`, `dyn_view`, `for_each`, ...) add later.
 
 ## Control Flow, Async, Errors & Portals
 
@@ -44,7 +44,7 @@ Tag shorthands live in `lumivy::html`: 110 functions, one per standard HTML elem
   - `error_boundary(render, fallback)` — one boundary for both error styles. `render` returns a `View` or a `Result<View, E: Display>`; an `Err` reaches `fallback(message)` on every target, and on native/SSR a panic inside `render` is caught too. On `wasm32` (`panic = "abort"`) return a `Result`. The boundary is reactive: signals read in `render` re-run it and swap between content and fallback.
   - `try_view(Result<View, E>, fallback)` — one-shot helper for a `Result` you already have.
   - `error_boundary_reactive` is deprecated since 0.4; use `error_boundary`.
-- **Portals**: `portal(target_selector, child)` — mounts `child` into `target_selector` (e.g. `"#modal-root"`, fallback `body`) on WASM and cleans it up on `Scope::dispose()`; renders inline in SSR.
+- **Portals**: `portal(target_selector, child)` — mounts `child` into `target_selector` (e.g. `"#modal-root"`, fallback `body`) on WASM and cleans it up on `Scope::dispose()`; renders nothing in SSR, the browser adds it during hydration.
 
 ## Server-Side Rendering (SSR)
 

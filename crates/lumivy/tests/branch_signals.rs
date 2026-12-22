@@ -176,3 +176,26 @@ fn a_plain_read_in_a_row_does_not_subscribe_the_list() {
     assert_eq!(keys.get(), before);
     drop(ui);
 }
+
+#[test]
+fn a_region_changed_before_it_is_attached_shows_the_new_content() {
+    let open = signal(false);
+    let rows = signal(vec![1u32]);
+    let page = move || {
+        lumivy::fragment([
+            show(move || open.get(), || view! { <p>"open"</p> }),
+            for_each(rows, |n| *n, |n| view! { <b>{n}</b> }),
+            // Builds after its siblings and changes them while mounting.
+            dyn_view(move || {
+                open.set(true);
+                rows.set(vec![2, 3]);
+                text("!")
+            }),
+        ])
+    };
+    let ui = mount(&page());
+    assert_eq!(ui.html(), "<p>open</p><b>2</b><b>3</b>!");
+    open.set(false);
+    rows.set(vec![3]);
+    assert_eq!(ui.html(), "<b>3</b>!");
+}

@@ -924,8 +924,10 @@ impl NativeMount {
         let (dom, root) = NativeDom::new();
         let mount = crate::Mount::new();
         let scope = mount.scope;
-        let nodes = scope.run(|| dom.build_view(view, scope));
-        dom.append_to_root(&root, nodes);
+        lumivy_core::__hold_effects(|| {
+            let nodes = scope.run(|| dom.build_view(view, scope));
+            dom.append_to_root(&root, nodes);
+        });
         Self {
             dom,
             root,

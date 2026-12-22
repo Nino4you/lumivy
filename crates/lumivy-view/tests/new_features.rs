@@ -218,7 +218,7 @@ fn suspense_resource_error_boundary_and_portal_ssr() {
     assert_eq!(render_to_string(&ebr), "<p>good</p>");
 
     let p = portal("#modal-root", view! { <dialog>"Hi"</dialog> });
-    assert_eq!(render_to_string(&p), "<dialog>Hi</dialog>");
+    assert_eq!(render_to_string(&p), "", "the browser mounts it elsewhere");
     let _ = dyn_view(|| View::Empty);
 
     scope.dispose();

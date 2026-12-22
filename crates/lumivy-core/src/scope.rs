@@ -288,6 +288,22 @@ pub fn __turn<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Run `f` with effect re-runs held back until it returns; computeds still
+/// update. For renderers: a region that changes while its nodes are not
+/// attached yet would lose the new ones.
+#[doc(hidden)]
+pub fn __hold_effects<R>(f: impl FnOnce() -> R) -> R {
+    RT.with(|rt| {
+        let hold = rt.enter_prop();
+        let out = f();
+        drop(hold);
+        if rt.state.get() == 0 {
+            rt.flush_effects();
+        }
+        out
+    })
+}
+
 /// Run `f`, deferring all notifications until it returns.
 /// Coalesces bursts (e.g. a store update touching many signals) into
 /// one effect run per effect. At flush, computeds settle before effects.

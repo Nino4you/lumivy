@@ -26,11 +26,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `is_valid()` and `submit()`.
 - `lumivy build` counts only snippets the page really imports as `initial`
   and marks the others as not loaded.
+- **Behavior change:** `portal` renders nothing in SSR. Before, the content
+  appeared inline and hydration rebuilt everything around it. Hydration now
+  reuses those nodes and adds the portal to its target.
+- SSR writes the text of `<script>` and `<style>` unescaped and only breaks up
+  `</script`, `<!--` and `</style`. Escaped code never ran as written.
+- Keys of streamed suspense boundaries that contain characters outside
+  `[A-Za-z0-9_.:-]` get an encoded label, so `a/b` and `a_b` no longer meet.
 
 ### Added
 
 - `Signal::is_alive()` tells whether a signal was freed, for example after an
   `.await`.
+- `StreamOptions::nonce` puts a CSP nonce on the inline scripts of a stream.
 
 ### Security
 
@@ -48,6 +56,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read outdated state, for example `opt.get().unwrap()` after `opt.set(None)`.
 - `Form::submit()` and `is_valid()` panicked after a branch with a field was
   closed.
+- A `show` or `dyn_view` region whose signal changed while the page was being
+  built or hydrated kept the old content.
+- An island whose component is registered after `islands().start()` hydrates
+  on the next start instead of staying static.
+- A text that starts with a line break keeps it inside `<pre>`, `<textarea>`
+  and `<listing>`.
+- Event listener slots are reused, so their table no longer grows with every
+  replaced branch.
 - A panic in an `on_cleanup` callback no longer skips the other callbacks,
   effects and signals of the scope. The first panic is passed on at the end.
 - `provide_context` inside an effect or computed did nothing. It now lasts

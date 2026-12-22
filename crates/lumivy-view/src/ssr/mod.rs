@@ -360,6 +360,9 @@ fn render_element_with_attrs<S: HtmlSink>(e: &Element, out: &mut S, ctx: &mut Op
         out.push_str(" selected");
     }
     out.push_byte(b'>');
+    if has_special_text(&e.tag) && textarea_value.is_none() && render_special_text(e, out) {
+        return;
+    }
     if !is_void_tag(&e.tag) {
         let _select = (tag_len == 6 && e.tag == "select").then(|| SelectScope::enter(e));
         if let Some(value) = textarea_value {
@@ -381,6 +384,101 @@ fn render_element_with_attrs<S: HtmlSink>(e: &Element, out: &mut S, ctx: &mut Op
             }
         }
         out.push_close_tag(&e.tag);
+    }
+}
+
+/// Tags whose text the HTML parser treats specially.
+#[inline]
+fn has_special_text(tag: &str) -> bool {
+    match tag.len() {
+        3 => tag == "pre",
+        5 => tag == "style",
+        6 => tag == "script",
+        8 => tag == "textarea",
+        _ => false,
+    }
+}
+
+/// Write the content and closing tag of `<script>` and `<style>` unescaped.
+/// For `<pre>` and `<textarea>` only add the newline that the parser drops
+/// and return `false`, so the children render as usual.
+#[cold]
+#[inline(never)]
+fn render_special_text<S: HtmlSink>(e: &Element, out: &mut S) -> bool {
+    if e.tag == "pre" || e.tag == "textarea" {
+        if starts_with_newline(&e.children) == Some(true) {
+            out.push_byte(b'\n');
+        }
+        return false;
+    }
+    let mut text = String::new();
+    for c in &e.children {
+        push_raw_text(c, &mut text);
+    }
+    push_neutralized(&text, &e.tag, out);
+    out.push_close_tag(&e.tag);
+    true
+}
+
+/// Keep the text from closing its `<script>` or `<style>` element. The
+/// replacements mean the same inside JS strings, JSON and CSS strings.
+fn push_neutralized<S: HtmlSink>(text: &str, tag: &str, out: &mut S) {
+    let script = tag == "script";
+    let mut start = 0;
+    for (i, _) in text.match_indices('<') {
+        let rest = &text[i + 1..];
+        let closes = rest.strip_prefix('/').is_some_and(|r| {
+            r.get(..tag.len())
+                .is_some_and(|name| name.eq_ignore_ascii_case(tag))
+        });
+        if closes || (script && rest.starts_with("!--")) {
+            out.push_str(&text[start..i]);
+            if script {
+                out.push_str(r"\u003c");
+                start = i + 1;
+            } else {
+                out.push_str(r"<\/");
+                start = i + 2;
+            }
+        }
+    }
+    out.push_str(&text[start..]);
+}
+
+/// Whether the first rendered child is text with a leading newline. `None`
+/// when the children render nothing.
+fn starts_with_newline(children: &[View]) -> Option<bool> {
+    children.iter().find_map(|c| match c {
+        View::Element(_) => Some(false),
+        View::Fragment(inner) => starts_with_newline(inner),
+        // Building these twice could repeat side effects.
+        View::Show(_) | View::DynamicView(_) | View::KeyedList(_) => Some(false),
+        _ => {
+            let mut text = String::new();
+            push_raw_text(c, &mut text);
+            text.chars().next().map(|first| first == '\n')
+        }
+    })
+}
+
+/// Text of a child of a raw text element, without escaping.
+fn push_raw_text(view: &View, text: &mut String) {
+    match view {
+        View::Text(s) => text.push_str(s),
+        View::StaticText(s) => text.push_str(s),
+        View::Dynamic(sig) => sig.with_untracked(|s| text.push_str(s)),
+        View::DynamicText(dt) => {
+            let _ = dt.fmt_untracked(text);
+        }
+        View::DynamicView(dv) => push_raw_text(&dv.build_untracked(), text),
+        View::Show(sv) => push_raw_text(&sv.build_branch(sv.eval_cond_untracked()), text),
+        View::KeyedList(kl) => kl.for_each_ssr(&mut |row| push_raw_text(&row, text)),
+        View::Fragment(children) => {
+            for c in children {
+                push_raw_text(c, text);
+            }
+        }
+        other => render_into_sink(other, text),
     }
 }
 
@@ -407,9 +505,9 @@ fn render_into_sink_with<S: HtmlSink>(view: &View, out: &mut S, ctx: &mut Option
                 }
             });
         }
-        View::Portal { child, .. } => {
-            render_into_sink_with(child, out, ctx);
-        }
+        // Mounted into its target by the browser. Rendered in place it would
+        // show up twice and shift every node behind it during hydration.
+        View::Portal { .. } => {}
         View::Fragment(children) => {
             for c in children {
                 render_into_sink_with(c, out, ctx);
@@ -450,6 +548,9 @@ fn render_into_sink_with<S: HtmlSink>(view: &View, out: &mut S, ctx: &mut Option
                     return;
                 }
                 out.push_open_tag_simple(tag);
+                if has_special_text(tag) && render_special_text(e, out) {
+                    return;
+                }
                 if !is_void_tag(tag) {
                     for c in &e.children {
                         match c {

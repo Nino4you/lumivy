@@ -65,7 +65,8 @@ function unlisten(s) {
     for (const t of REPLAY) s.el.removeEventListener(t, s.h, true);
 }
 function schedule(el, i) {
-    // CB: 0 failed, 1 hydrated, 2 loading (finishes with li_done).
+    // CB: 0 failed, 1 hydrated, 2 loading (finishes with li_done),
+    // 3 unknown name: a later scan may find it registered.
     let cancel = null;
     const arm = (c) => {
         cancel = c;
@@ -76,6 +77,7 @@ function schedule(el, i) {
         if (!PENDING[i]) return null;
         const r = CB(i);
         if (r === 1) el.setAttribute('data-hydrated', '');
+        if (r === 3) delete el.__lumivyIsland;
         return r === 2 ? hold(el, i) : null;
     };
     const mode = el.getAttribute('data-hydrate');
@@ -241,6 +243,7 @@ enum IslandFn {
 const FAILED: u32 = 0;
 const HYDRATED: u32 = 1;
 const LOADING: u32 = 2;
+const UNKNOWN: u32 = 3;
 
 /// Polls the island's future inside its root scope, so signals and
 /// effects created while it runs belong to the island.
@@ -447,9 +450,9 @@ fn hydrate_one(i: u32) -> u32 {
         li_warn(&lumivy_core::__concat_string(&[
             "Lumivy: no island registered as '",
             &name,
-            "', it stays static HTML",
+            "', it stays static HTML until one is",
         ]));
-        return FAILED;
+        return UNKNOWN;
     };
     let root = Mount::root();
     let bad_props = || {

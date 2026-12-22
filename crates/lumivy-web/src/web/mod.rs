@@ -22,7 +22,7 @@ use crate::hydrate::{hydrate_view, text_prefix_len};
 use crate::Mount;
 use bindings::wire_element_bindings;
 use bridge::ArenaRef;
-use lumivy_core::{__Buf, __FastCell, Effect, Scope, Signal};
+use lumivy_core::{__Buf, __FastCell, __hold_effects, Effect, Scope, Signal};
 use lumivy_view::{AsyncSuspenseView, DynamicText, Element, View};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -371,11 +371,13 @@ fn attach_arena<const REUSE: bool>(view: &View, container: &ArenaRef, scope: Sco
     let prev_svg = backend.set_svg_ns(bridge::is_svg_parent(container.id()));
     if REUSE {
         let mut cursor = bridge::first_child(container.id());
-        scope.run(|| {
-            let _ = hydrate_view(&backend, view, container, &mut cursor, scope);
+        __hold_effects(|| {
+            scope.run(|| {
+                let _ = hydrate_view(&backend, view, container, &mut cursor, scope);
+            });
         });
     } else {
-        scope.run(|| mount_into(view, &backend, container.id(), scope));
+        __hold_effects(|| scope.run(|| mount_into(view, &backend, container.id(), scope)));
     }
     backend.set_svg_ns(prev_svg);
     backend.flush_mounts();
@@ -384,7 +386,7 @@ fn attach_arena<const REUSE: bool>(view: &View, container: &ArenaRef, scope: Sco
 fn attach_arena_owned(view: View, container: &ArenaRef, scope: Scope) {
     let backend = WebDom;
     let prev_svg = backend.set_svg_ns(bridge::is_svg_parent(container.id()));
-    scope.run(|| mount_into_owned(view, &backend, container.id(), scope));
+    __hold_effects(|| scope.run(|| mount_into_owned(view, &backend, container.id(), scope)));
     backend.set_svg_ns(prev_svg);
     backend.flush_mounts();
 }

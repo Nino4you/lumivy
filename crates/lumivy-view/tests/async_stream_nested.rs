@@ -123,6 +123,31 @@ fn client_swap_adds_script_once_and_a_call_per_chunk() {
 }
 
 #[test]
+fn a_nonce_goes_on_every_inline_script() {
+    let mut out = Vec::new();
+    let options = StreamOptions::with_client_swap().nonce("r4nd0m+/_-==");
+    block_on(render_to_async_writer_with(
+        &nested_page(),
+        &mut out,
+        options,
+    ))
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let scripts = text.matches("<script").count();
+    assert_eq!(scripts, 3, "helper and two chunks");
+    assert_eq!(
+        text.matches("<script nonce=\"r4nd0m+/_-==\">").count(),
+        scripts
+    );
+}
+
+#[test]
+#[should_panic(expected = "CSP nonce")]
+fn a_nonce_cannot_break_out_of_its_attribute() {
+    let _ = StreamOptions::with_client_swap().nonce("a\" onload=\"x");
+}
+
+#[test]
 fn shell_without_pending_boundaries_has_no_script() {
     let page = view! { <p>"static"</p> };
     let mut out = Vec::new();
