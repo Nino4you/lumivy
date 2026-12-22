@@ -15,7 +15,7 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
-const HTML: &str = "<html><head></head><body><div id=\"app\"></div><script></script></body></html>";
+const HTML: &str = "<html><head><title>Default</title></head><body><div id=\"app\"></div><script></script></body></html>";
 
 #[derive(Clone)]
 struct User(&'static str);
@@ -48,6 +48,11 @@ fn app(ctx: &ServerContext) -> View {
         }
         "/panic" => panic!("expected by the test"),
         "/empty" => View::Empty,
+        "/titled" => {
+            lumivy::head::title("Own <title>");
+            lumivy::head::meta("robots", "noindex");
+            view! { <p>"titled"</p> }
+        }
         "/data" => {
             use_ssr_data().unwrap().insert("greeting", "hi");
             view! { <p>"data"</p> }
@@ -124,6 +129,20 @@ async fn pages_set_status_and_redirect() {
     assert_eq!(res.status(), 303);
     assert_eq!(res.headers()["location"], "/new");
     assert_eq!(text(res).await, "");
+}
+
+#[tokio::test]
+async fn tags_from_views_go_into_the_head() {
+    let html = text(router().oneshot(get("/titled")).await.unwrap()).await;
+    let head = &html[..html.find("</head>").unwrap()];
+    assert!(head.contains("Own &lt;title&gt;</title>"), "{head}");
+    assert!(
+        head.contains("noindex") && !head.contains("Default"),
+        "{head}"
+    );
+    // The tags belong to one page only.
+    let html = text(router().oneshot(get("/hello")).await.unwrap()).await;
+    assert!(html.contains("<title>Default</title>") && !html.contains("noindex"));
 }
 
 #[tokio::test]

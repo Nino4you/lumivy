@@ -65,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ServerFns::respond` answers a server function request completely, with
   status and headers. It rejects requests that a form of another site could
   send.
+- `lumivy::head`: set the page title, meta and link tags from any view, with
+  text, signals or closures. Pages override the defaults of the root component
+  and give them back when they close. `render_page` returns the tags for SSR,
+  `render_page_to_async_writer` for streaming, and hydration takes over the
+  tags of the server. See `docs/head.md`.
 - `server_fn!` functions can return their own error type. It implements
   `Transfer` and `From<ServerFnError>`, and the browser gets the same variant.
 - `ServerFnError::kind()` tells network failures, HTTP errors, unreadable

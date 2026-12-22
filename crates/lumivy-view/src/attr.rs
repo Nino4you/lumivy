@@ -108,6 +108,21 @@ impl AttrValue {
             | AttrValue::Omitted => None,
         }
     }
+
+    /// Like [`text_untracked`](Self::text_untracked), subscribing the running effect.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn text_tracked(&self) -> Option<String> {
+        match self {
+            AttrValue::Bound(sig) => Some(sig.get()),
+            AttrValue::Dynamic(dt) => {
+                let mut text = String::new();
+                dt.fmt_tracked(&mut text);
+                Some(text)
+            }
+            AttrValue::DynamicOption(f) => f(),
+            _ => self.text_untracked(),
+        }
+    }
 }
 
 impl From<&str> for AttrValue {

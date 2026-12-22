@@ -804,9 +804,30 @@ def hydrate(page, dist):
 
         page.route("**/*.wasm", record_root, times=1)
         page.goto(url)
+        expect(page).to_have_title("Start | Lumivy Fullstack")
+        page.evaluate("window.ssrTags = [...document.head.querySelectorAll('[data-lumivy-head]')]")
+        assert page.evaluate("window.ssrTags.length") == 2
         page.wait_for_function("document.body.innerText.includes('DOM gemounted')")
         assert page.evaluate("window.ssrRoot && window.ssrRoot === document.querySelector('#app > .shell')")
         expect(page.get_by_text("Client-Fetches: 0", exact=True)).to_be_visible()
+
+        # Hydration takes over the server's head tags, navigation changes them.
+        def description():
+            return page.eval_on_selector_all("meta[name=description]", "els => els.map(e => e.content)")
+
+        default = "SSR, Streaming und Hydration mit Lumivy in einer App."
+        assert page.evaluate("window.ssrTags.every(t => t.isConnected)")
+        assert page.locator("head title").count() == 1
+        assert description() == [default]
+        page.get_by_role("button", name="DE", exact=True).click()
+        expect(page).to_have_title("Home | Lumivy Fullstack")
+        page.get_by_role("button", name="EN", exact=True).click()
+        page.locator('a[href="/notes"]').click()
+        expect(page).to_have_title("Notizen | Lumivy Fullstack")
+        assert description() == ["Notizen anlegen und löschen, ohne Server."]
+        page.go_back()
+        expect(page).to_have_title("Start | Lumivy Fullstack")
+        assert description() == [default]
         page.get_by_role("button", name="+1", exact=True).click()
         expect(page.get_by_text("Klicks: 1", exact=True)).to_be_visible()
         page.get_by_role("button", name="Info").click()
@@ -822,6 +843,12 @@ def hydrate(page, dist):
         page.locator('a[href="/admin"]').click()
         expect(page).to_have_url(url + "/login")
         # A direct visit is guarded too, and a modified click opens a new tab.
+        page.goto(url + "/missing")
+        expect(page).to_have_title("404 | Lumivy Fullstack")
+        expect(page.locator("meta[name=robots]")).to_have_attribute("content", "noindex")
+        page.locator('#app a[href="/guestbook"]').click()
+        expect(page).to_have_title("Gästebuch | Lumivy Fullstack")
+        expect(page.locator("meta[name=robots]")).to_have_count(0)
         page.goto(url + "/admin?x=1")
         expect(page).to_have_url(url + "/login")
         with page.context.expect_page() as opened:
@@ -862,7 +889,7 @@ def hydrate(page, dist):
         page.get_by_role("button", name="Eintragen").click()
         expect(page.get_by_text("Nach der Hydration")).to_be_visible()
         expect(page.locator(".entries li")).to_have_count(3)
-    print("ok: SSR reuse, data transfer, portal, navigation, form and guard")
+    print("ok: SSR reuse, head tags, data transfer, portal, navigation, form and guard")
     print("ok: server functions, streamed hydration and form validation")
 
 

@@ -62,11 +62,12 @@ impl PageWriter {
             let _ = self.body.send(Part::End);
             return Err(Stopped);
         }
-        let (before, close) = (&self.app.template.before, &self.app.template.close);
-        let mut html = Vec::with_capacity(before.len() + self.buf.len() + close.len());
-        html.extend_from_slice(before.as_bytes());
+        let (tags, template) = (lumivy::head::to_html(), &self.app.template);
+        let around = template.before.len() + tags.len() + template.close.len();
+        let mut html = Vec::with_capacity(around + self.buf.len());
+        template.open(&tags, &mut html);
         html.append(&mut self.buf);
-        html.extend_from_slice(close.as_bytes());
+        html.extend_from_slice(template.close.as_bytes());
         self.buf = html;
         self.send()
     }

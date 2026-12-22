@@ -126,7 +126,6 @@ pub async fn slow_form(label: String) -> View {
     lazy_form(label).await
 }
 
-
 /// Virtualized list island: only the visible window of a long fixed-height
 /// list is mounted, driven by the container's scroll position.
 pub fn virtual_list_island(rows: usize) -> View {
@@ -181,6 +180,7 @@ pub fn registry() -> Islands {
 
 /// The page body. Static parts never run in the browser.
 pub fn islands_page() -> View {
+    lumivy::head::title("Islands | Lumivy Fullstack");
     view! {
         <main class="islands">
             <h1>"Islands"</h1>

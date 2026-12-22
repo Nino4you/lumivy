@@ -1,5 +1,7 @@
 //! The HTML around the app, split where rendered markup goes in.
 
+use std::ops::Range;
+
 /// `index.html` in three parts.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Template {
@@ -8,6 +10,10 @@ pub(crate) struct Template {
     /// The end tag of the mount element.
     pub(crate) close: String,
     pub(crate) after: String,
+    /// Where tags from views go in `before`: the end of `<head>`.
+    head: Option<usize>,
+    /// The `<title>` in `before`, which a title from a view replaces.
+    title: Option<Range<usize>>,
 }
 
 impl Template {
@@ -33,11 +39,40 @@ impl Template {
             .ok_or_else(|| {
                 format!("#{mount_id} must be empty in the HTML template, the server fills it")
             })?;
+        // Lowercase ASCII keeps all byte positions.
+        let lower = html[..open].to_ascii_lowercase();
+        let head = lower.find("</head").or_else(|| lower.find("<body"));
+        let title = head.and_then(|end| {
+            let start = lower[..end].find("<title")?;
+            let close = "</title>";
+            Some(start..start + lower[start..end].find(close)? + close.len())
+        });
         Ok(Self {
+            head,
+            title,
             before: html[..open].into(),
             close: rest[..=end].into(),
             after: rest[end + 1..].into(),
         })
+    }
+
+    /// Append the part in front of the app with `tags` from the views in it.
+    pub(crate) fn open(&self, tags: &str, out: &mut Vec<u8>) {
+        let before = &self.before;
+        let Some(head) = self.head.filter(|_| !tags.is_empty()) else {
+            return out.extend_from_slice(before.as_bytes());
+        };
+        // `lumivy::head` writes the title first.
+        let own_title = self.title.clone().filter(|_| tags.starts_with("<title"));
+        let gap = own_title.unwrap_or(head..head);
+        for part in [
+            &before[..gap.start],
+            &before[gap.end..head],
+            tags,
+            &before[head..],
+        ] {
+            out.extend_from_slice(part.as_bytes());
+        }
     }
 }
 
@@ -58,6 +93,34 @@ mod tests {
         );
         assert_eq!(t.close, "</div>");
         assert_eq!(t.after, "<script></script>");
+    }
+
+    #[test]
+    fn puts_tags_into_the_head() {
+        let open = |html: &str, tags: &str| {
+            let mut out = Vec::new();
+            let html = format!("{html}<div id=\"app\"></div>");
+            Template::parse(&html, "app").unwrap().open(tags, &mut out);
+            let out = String::from_utf8(out).unwrap();
+            out.strip_suffix("<div id=\"app\">").unwrap().to_string()
+        };
+        let html = "<HEAD><Title>Ä</Title><style></style></HEAD><body>";
+        assert_eq!(open(html, ""), html);
+        assert_eq!(
+            open(html, "<title x>B</title><meta>"),
+            "<HEAD><style></style><title x>B</title><meta></HEAD><body>"
+        );
+        assert_eq!(
+            open(html, "<meta>"),
+            "<HEAD><Title>Ä</Title><style></style><meta></HEAD><body>"
+        );
+        assert_eq!(open("<p>", "<meta>"), "<p>");
+        // A title in the body belongs to a graphic.
+        let svg = "<head></head><body><svg><title>S</title></svg>";
+        assert_eq!(
+            open(svg, "<title>B</title>"),
+            "<head><title>B</title></head><body><svg><title>S</title></svg>"
+        );
     }
 
     #[test]

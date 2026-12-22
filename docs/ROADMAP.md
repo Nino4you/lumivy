@@ -15,6 +15,8 @@
 - **Server context**: server functions and server-rendered pages read headers, cookies and shared values of their request and set status, headers and cookies. `ServerFns::respond` answers requests of any HTTP stack. See [server-functions.md](server-functions.md#headers-cookies-and-status).
 - **axum adapter**: the optional crate `lumivy-axum` streams pages, answers server functions and serves the built files. `examples/fullstack-app` runs on it. See [axum.md](axum.md).
 
+- **Title and meta tags from views**: `head::title`, `head::meta`, `head::property` and `head::link` work in every component and route page, on the server, with streaming, during hydration and on client navigation. See [head.md](head.md).
+
 ## Completed (0.4.0, 17 December 2026)
 
 - **Lumivy Lens**: see why the UI updated. Update contracts (`testing::mount`, `DomOps`, `assert_updates!`) check the DOM operations one interaction causes. The `lens` feature (off by default, zero cost without it) records which signals changed and which effects, computeds and bindings ran, each with its source line, down to the `view!` tag that built the element. In the browser an overlay highlights every changed element and counts the DOM updates since the last input (Alt+Shift+L). See [lens.md](lens.md).
@@ -96,12 +98,3 @@ Pulled forward from the resumability review and the 0.5/1.1 ideas. Experimental 
 Dates are targets, not promises. Each milestone needs the one before it. Releases happen only after the maintainer's go-ahead. Dates are adjusted when a milestone grows; the maintainer can move them.
 
 - **0.4 "Lens, dev and fast pages"** (released on 17 December 2026): template hot reload, code splitting (bundle budgets, `#[lazy]`, the splitter in `lumivy build --split` and lazy routes), islands, resumability (experimental: lazy islands with event replay and serialized signal state resumed from `data-state`, plus handler regions loading their own code and explicit state from chunks), a release workflow that publishes the crates in a fixed order (`lumivy-template` before `lumivy-macros`) after a manual approval, Miri for `lumivy-core` and `cargo-semver-checks` as an informational CI job, community files (code of conduct, security policy, issue and PR templates), and the [further additions](#more-in-040).
-- **0.5 "Ready to freeze"** (target end of April 2027): named component props with defaults and optional props (positional props get a deprecation path), head and meta tags from views, an `unsafe` audit with `// SAFETY:` comments, Miri across all crates and fuzzing for the `Transfer` JSON, the router and the stream parser, Before 1.0 items 5 and 6, removal of `error_boundary_reactive` and the `Router::current` field, `missing_docs` in every crate.
-- **0.6 "Prove it"** (target end of June 2027): an entry in the js-framework-benchmark and a comparison page against Leptos, Dioxus, Sycamore, Solid and Svelte, reproducible bundle size and SSR throughput numbers on Linux CI, RealWorld (Conduit) and Hacker News reference apps, the website as a book with "coming from Leptos, Dioxus or React" pages, then a public launch.
-- **1.0 release candidate** (target end of August 2027): Before 1.0 item 7, `cargo-semver-checks` blocking, six weeks of fixes only.
-- **1.0** (target end of October 2027): no API changes from the last release candidate, migration guide from 0.3, stated MSRV policy.
-
-## Later (1.1 candidate)
-
-- Islands and event-handler resumability shipped in 0.4.0.
-- After that, as users ask for them: static site generation (`lumivy build --static`), headless transitions, a `view!` formatter and editor support.

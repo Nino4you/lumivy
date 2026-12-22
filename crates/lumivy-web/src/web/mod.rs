@@ -4,6 +4,7 @@ mod delegated;
 mod event;
 pub(crate) mod fetch;
 pub(crate) mod handlers;
+mod head;
 pub mod hooks;
 pub mod hot;
 #[cfg(debug_assertions)]

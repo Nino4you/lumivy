@@ -45,6 +45,10 @@ data](wasm-and-hydration.md) after it. Hashed file names from `lumivy build
 - Link files with absolute paths, `import init from "/my_app.js"`. The same HTML
   also answers `/notes/7`, where `./my_app.js` would point to the wrong place.
 
+Tags that views set with [`lumivy::head`](head.md) go to the end of `<head>`, and
+their title replaces the one in the file. Other tags are not compared, so
+leave a `description` that views set out of `index.html`.
+
 `template(html)` uses other HTML. The file is read once at start.
 
 ## Pages

@@ -89,6 +89,7 @@ fn last_name() -> String {
 }
 
 pub fn guestbook_page() -> View {
+    lumivy::head::title("Gästebuch | Lumivy Fullstack");
     let entries = signal(Vec::<Entry>::new());
     let form = Form::new();
     let name = form.field(

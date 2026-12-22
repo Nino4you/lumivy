@@ -15,6 +15,7 @@ walk the same `View` tree.
 - [Views, `view!` Macro & SSR](views.md) — `view!`, `class:`/`style:`, `NodeRef`, `show`, `for_each`, `suspense`, `error_boundary`, `portal`, SSR
 - [Async SSR Streaming](streaming.md) — `suspense_future`, `suspense_stream`, `AsyncWrite`, `render_to_async_writer`, chunk protocol, hydrating streamed content
 - [Routing & SPA UI](routing.md) — `Route`, `Router`, navigation guards, `link`, `nav_link`, `router_view`, nested `Routes` with layouts
+- [Title and Meta Tags](head.md) — `head::title`, `head::meta`, `head::link`, `render_page`, head tags with streaming
 - [Server Functions](server-functions.md) — `server_fn!`, `ServerFns`, `Transfer`, `transfer!`
 - [Serving with axum](axum.md) — `lumivy-axum`: streamed pages, server functions, files, middleware
 - [Form Validation](forms.md) — `Form`, `Field`, rules, server errors
