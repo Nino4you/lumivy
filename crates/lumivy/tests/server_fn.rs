@@ -1,4 +1,4 @@
-use lumivy::server::{ServerFnError, ServerFns};
+use lumivy::server::{ServerFnError, ServerFnErrorKind, ServerFns};
 use lumivy::task::block_on;
 use lumivy::{server_fn, transfer, Transfer};
 use std::sync::Mutex;
@@ -84,4 +84,47 @@ fn direct_calls_run_the_body_on_the_server() {
     let todo = block_on(add_todo("direkt".into(), Some(true))).unwrap();
     assert!(todo.done);
     assert!(block_on(count()).unwrap() >= 1);
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RenameError {
+    NotFound,
+    TooLong { max: u32 },
+    Call(String),
+}
+transfer!(enum RenameError { NotFound, TooLong { max }, Call(message) });
+
+impl From<ServerFnError> for RenameError {
+    fn from(e: ServerFnError) -> Self {
+        assert_eq!(e.kind(), ServerFnErrorKind::InvalidArguments);
+        Self::Call(e.message)
+    }
+}
+
+server_fn! {
+    async fn rename(id: u32, title: String) -> Result<(), RenameError> {
+        if id != 1 {
+            return Err(RenameError::NotFound);
+        }
+        if title.len() > 5 {
+            return Err(RenameError::TooLong { max: 5 });
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn own_error_types_travel_as_json() {
+    let fns = ServerFns::new().with(rename::route());
+    let call = |body: &str| block_on(fns.call(rename::PATH, body.into()).unwrap());
+
+    assert_eq!(call(r#"{"id":1,"title":"ok"}"#), r#"{"ok":null}"#);
+    assert_eq!(call(r#"{"id":2,"title":"ok"}"#), r#"{"err":"NotFound"}"#);
+    let reply = call(r#"{"id":1,"title":"zu lang"}"#);
+    assert_eq!(reply, r#"{"err":{"TooLong":{"max":5}}}"#);
+    assert_eq!(
+        Result::<(), RenameError>::from_transfer(&reply),
+        Some(Err(RenameError::TooLong { max: 5 }))
+    );
+    assert_eq!(call("{}"), r#"{"err":{"Call":"invalid arguments"}}"#);
 }

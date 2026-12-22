@@ -11,6 +11,7 @@
 - **Small API gaps**: any language and plurals in `lumivy-i18n`, `batch` with a result, all integer keys, `Transfer` for `HashMap` and longer tuples. Every `unsafe` block states why it is sound, and a lint keeps it that way. Fresh mounts, hydration and async boundaries share one implementation for replaced regions.
 
 - **Pull-based computeds**: computeds recompute when they are read, at most once per change, and never see half-updated inputs, also inside `batch`. Dependencies follow the latest run, subscribing takes constant time, and stacked computeds no longer take exponential time. Behavior change, see the [migration guide](migration.md#computeds-run-when-they-are-read).
+- **Typed server errors**: `server_fn!` functions return their own error enums, `transfer!` covers enum variants with data, and `ServerFnError::kind()` separates network failures from server errors.
 
 ## Completed (0.4.0, 17 December 2026)
 
