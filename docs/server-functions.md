@@ -88,7 +88,8 @@ status in the message.
 
 `Transfer` (`lumivy::transfer`) is a small JSON codec without dependencies. It
 is implemented for strings, numbers, `bool`, `char`, `()`, `Option`, `Box`,
-`Vec`, `BTreeMap<String, T>`, `Result` and tuples up to four. For your own
+`Vec`, `BTreeMap<String, T>`, `HashMap<String, T>`, `Result` and tuples up to
+eight. For your own
 types use `transfer!`:
 
 ```rust

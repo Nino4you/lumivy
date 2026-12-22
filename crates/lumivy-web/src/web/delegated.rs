@@ -225,6 +225,7 @@ fn alloc_slot(
             handler,
         });
         if let Some(idx) = reg.free.pop() {
+            // SAFETY: free slots are indices of `entries`, which never shrinks.
             let slot = unsafe { reg.entries.get_unchecked_mut(idx as usize) };
             slot.next_in_owner = next_in_owner;
             slot.entry = entry;

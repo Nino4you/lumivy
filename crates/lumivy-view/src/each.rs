@@ -1,10 +1,4 @@
-//! List helper design stub: `each(items, key, render)` -> `View::Fragment`.
-//!
-//! Status: NOT wired yet. An integration ticket adds `pub mod each;` to
-//! `crates/lumivy-view/src/lib.rs` (plus any root re-export it chooses).
-//! Until then Cargo does not compile this file, so the unit tests at the
-//! bottom only run after wiring; they are included here so the logic is
-//! validated in-file rather than only described.
+//! `each(items, key, render)`: a static list as a fragment.
 
 use crate::View;
 #[cfg(debug_assertions)]

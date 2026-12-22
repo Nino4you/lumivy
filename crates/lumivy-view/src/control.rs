@@ -11,30 +11,18 @@ pub enum Key {
     Str(String),
 }
 
-impl From<u64> for Key {
-    #[inline]
-    fn from(v: u64) -> Self {
-        Self::U64(v)
-    }
+macro_rules! int_key {
+    ($($t:ty),*) => {$(
+        impl From<$t> for Key {
+            #[inline]
+            fn from(v: $t) -> Self {
+                Self::U64(v as u64)
+            }
+        }
+    )*};
 }
-impl From<usize> for Key {
-    #[inline]
-    fn from(v: usize) -> Self {
-        Self::U64(v as u64)
-    }
-}
-impl From<i64> for Key {
-    #[inline]
-    fn from(v: i64) -> Self {
-        Self::U64(v as u64)
-    }
-}
-impl From<u32> for Key {
-    #[inline]
-    fn from(v: u32) -> Self {
-        Self::U64(v as u64)
-    }
-}
+int_key!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
+
 impl From<String> for Key {
     #[inline]
     fn from(s: String) -> Self {

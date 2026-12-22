@@ -18,8 +18,9 @@
 //! assert_eq!(Post::from_transfer(&json), Some(post));
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::hash::BuildHasher;
 use std::rc::Rc;
 
 /// A value that can be sent between server and browser as JSON.
@@ -443,18 +444,42 @@ impl<T: Transfer> Transfer for Vec<T> {
     }
 }
 
+fn write_map<'a, T: Transfer + 'a>(
+    entries: impl Iterator<Item = (&'a String, &'a T)>,
+    out: &mut String,
+) {
+    out.push('{');
+    for (i, (k, v)) in entries.enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_json_str(out, k);
+        out.push(':');
+        v.write_json(out);
+    }
+    out.push('}');
+}
+
+/// Written in key order, so equal maps give equal JSON.
+impl<T: Transfer, S: BuildHasher + Default> Transfer for HashMap<String, T, S> {
+    fn write_json(&self, out: &mut String) {
+        let mut entries: Vec<_> = self.iter().collect();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        write_map(entries.into_iter(), out);
+    }
+    fn read_json(r: &mut JsonReader<'_>) -> Option<Self> {
+        let mut map = HashMap::default();
+        r.object(|k, r| {
+            map.insert(k.to_owned(), T::read_json(r)?);
+            Some(())
+        })?;
+        Some(map)
+    }
+}
+
 impl<T: Transfer> Transfer for BTreeMap<String, T> {
     fn write_json(&self, out: &mut String) {
-        out.push('{');
-        for (i, (k, v)) in self.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            write_json_str(out, k);
-            out.push(':');
-            v.write_json(out);
-        }
-        out.push('}');
+        write_map(self.iter(), out);
     }
     fn read_json(r: &mut JsonReader<'_>) -> Option<Self> {
         let mut map = BTreeMap::new();
@@ -533,6 +558,10 @@ tuple_transfer!(A);
 tuple_transfer!(A, B);
 tuple_transfer!(A, B, C);
 tuple_transfer!(A, B, C, D);
+tuple_transfer!(A, B, C, D, E);
+tuple_transfer!(A, B, C, D, E, F);
+tuple_transfer!(A, B, C, D, E, F, G);
+tuple_transfer!(A, B, C, D, E, F, G, H);
 
 /// Implement [`Transfer`] for a struct with named fields or an enum with
 /// unit variants.

@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `Router::check_start` runs the guards for the start path.
 - `lumivy build --hash` puts a content hash into the names of the main JS and
   WASM files, updates `index.html` and writes `assets.json`.
+- `lumivy-i18n`: any language with `Locale::new("fr")`, plurals with
+  `t_plural` / `t_tracked_plural` and the CLDR rules in `Plural::of`, and
+  `find_locale` for browser language tags.
+- `batch` returns the result of its closure, `Key` accepts every integer type
+  up to 64 bits, and `Transfer` covers `HashMap<String, T>` and tuples of up
+  to eight values.
 - `StreamOptions::nonce` puts a CSP nonce on the inline scripts of a stream.
 
 ### Security

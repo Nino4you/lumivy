@@ -129,6 +129,7 @@ mod global {
     use core::cell::UnsafeCell;
 
     struct WasmAlloc(UnsafeCell<AllocState>);
+    // SAFETY: wasm32 without atomics has one thread.
     unsafe impl Sync for WasmAlloc {}
 
     fn wasm_grow(pages: usize) -> Option<usize> {
@@ -136,6 +137,8 @@ mod global {
         (prev != usize::MAX).then_some(prev << 16)
     }
 
+    // SAFETY: blocks come from memory that `memory.grow` returned, are aligned
+    // to their class and are reused only after `dealloc`.
     unsafe impl GlobalAlloc for WasmAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             (*self.0.get()).alloc_with(layout, wasm_grow)
@@ -187,6 +190,7 @@ mod tests {
             *cell.borrow_mut() = Some((buf, aligned, 0));
         });
         let mut st = AllocState::new();
+        // SAFETY: the blocks are used within their layouts and freed once.
         unsafe {
             let l1 = Layout::from_size_align(24, 8).unwrap();
             let p1 = st.alloc_with(l1, mock_grow);

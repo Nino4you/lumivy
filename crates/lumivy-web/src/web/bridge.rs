@@ -469,6 +469,7 @@ impl BridgeState {
             self.click_heads.push(0);
         }
         let id = if let Some(id) = self.free_ids.pop() {
+            // SAFETY: free ids were handed out before, so both tables have them.
             unsafe {
                 *self.ref_counts.get_unchecked_mut(id as usize) = 1;
                 *self.click_heads.get_unchecked_mut(id as usize) = 0;
@@ -485,6 +486,7 @@ impl BridgeState {
 
     #[inline]
     pub(super) fn clone_id_ref(&mut self, r: &ArenaRef) -> ArenaRef {
+        // SAFETY: an `ArenaRef` exists only for ids in the table.
         let rc = unsafe { self.ref_counts.get_unchecked_mut(r.0 as usize) };
         *rc = rc.saturating_add(1);
         ArenaRef(r.0)
@@ -586,12 +588,14 @@ impl Drop for ArenaRef {
         let click_head = BRIDGE.with(|b| {
             let mut b = b.borrow_mut();
             let idx = self.0 as usize;
+            // SAFETY: an `ArenaRef` exists only for ids in the table.
             let rc = unsafe { b.ref_counts.get_unchecked_mut(idx) };
             if *rc > 1 {
                 *rc -= 1;
                 return 0;
             }
             *rc = 0;
+            // SAFETY: `click_heads` is as long as `ref_counts`.
             let head = unsafe {
                 let h = *b.click_heads.get_unchecked(idx);
                 *b.click_heads.get_unchecked_mut(idx) = 0;

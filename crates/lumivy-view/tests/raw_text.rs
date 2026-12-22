@@ -66,3 +66,12 @@ fn a_leading_newline_survives_the_parser() {
     let area = el("textarea").child(text("\na")).build();
     assert_eq!(ssr(&area), "<textarea>\n\na</textarea>");
 }
+
+#[test]
+fn integer_keys_need_no_suffix() {
+    let v = lumivy_view::each([1, 2], |n| *n, |n| lumivy_view::text(n.to_string()));
+    assert_eq!(lumivy_view::render_to_string(&v), "12");
+    let rows = lumivy_core::signal(vec![-1i32, 5]);
+    let v = lumivy_view::for_each(rows, |n| *n, |n| lumivy_view::text(n.to_string()));
+    assert_eq!(lumivy_view::render_to_string(&v), "-15");
+}

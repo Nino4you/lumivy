@@ -32,6 +32,7 @@ impl<'a, W: io::Write> WriterSink<'a, W> {
         if self.err.is_some() || self.len == 0 {
             return;
         }
+        // SAFETY: `buf` holds `WRITER_BUF_CAP` bytes and the first `len` are written.
         let slice = unsafe { std::slice::from_raw_parts(self.buf, self.len) };
         self.len = 0;
         if let Err(e) = self.w.write_all(slice) {
@@ -46,6 +47,7 @@ impl<'a, W: io::Write> WriterSink<'a, W> {
         }
         let n = bytes.len();
         if WRITER_BUF_CAP - self.len >= n {
+            // SAFETY: `n` more bytes fit into the buffer.
             unsafe {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.buf.add(self.len), n);
             }
@@ -57,6 +59,7 @@ impl<'a, W: io::Write> WriterSink<'a, W> {
             return;
         }
         if n <= WRITER_BUF_CAP {
+            // SAFETY: `n` is at most the capacity.
             unsafe {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.buf, n);
             }
@@ -107,6 +110,7 @@ impl<W: io::Write> HtmlSink for WriterSink<'_, W> {
                 return;
             }
         }
+        // SAFETY: `len` is below the capacity here.
         unsafe {
             *self.buf.add(self.len) = b;
         }

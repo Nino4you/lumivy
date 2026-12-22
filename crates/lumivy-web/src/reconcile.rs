@@ -1,68 +1,15 @@
 use crate::backend::{finish_region_update, DomBackend, KeyMap, NsGuard, RowEntry};
+use crate::region::{new_region, region_nodes, watch_dynamic, watch_show};
 use lumivy_core::{Effect, Scope};
 use lumivy_view::{DynamicView, Key, KeyedListView, ShowView};
 use std::cell::RefCell;
 use std::rc::Rc;
 
 pub(crate) fn mount_show<B: DomBackend>(backend: &B, sv: &ShowView, scope: Scope) -> Vec<B::Node> {
-    let sv = sv.clone();
-    let backend = backend.clone();
-    let svg = backend.svg_ns();
     let anchor = backend.create_text("");
-    let anchor_ref = anchor.clone();
-
-    struct ShowState<N> {
-        last_branch: Option<bool>,
-        branch_scope: Option<Scope>,
-        nodes: Vec<N>,
-    }
-
-    let state = Rc::new(RefCell::new(ShowState {
-        last_branch: None,
-        branch_scope: None,
-        nodes: Vec::new(),
-    }));
-    let state_eff = state.clone();
-
-    let _ = Effect::new_in(scope, move || {
-        let _ns = NsGuard::enter(&backend, svg);
-        let next = sv.eval_cond_tracked();
-        let (old_scope, old_nodes) = {
-            let mut st = state_eff.borrow_mut();
-            if st.last_branch == Some(next) {
-                return;
-            }
-            st.last_branch = Some(next);
-            (st.branch_scope.take(), std::mem::take(&mut st.nodes))
-        };
-
-        if let Some(sc) = old_scope {
-            sc.dispose_all();
-        }
-        for n in old_nodes {
-            backend.remove_node(&n);
-        }
-
-        let next_scope = scope.child();
-        let sub_view = next_scope.run(|| sv.build_branch(next));
-        let new_nodes = next_scope.run(|| backend.build_view(&sub_view, next_scope));
-
-        let attached = backend.has_parent(&anchor_ref);
-        if attached {
-            for n in &new_nodes {
-                backend.insert_before_anchor(&anchor_ref, n, &anchor_ref);
-            }
-            finish_region_update(&backend, &anchor_ref);
-        }
-
-        let mut st = state_eff.borrow_mut();
-        st.branch_scope = Some(next_scope);
-        st.nodes = new_nodes;
-    });
-
-    let mut out = state.borrow().nodes.clone();
-    out.push(anchor);
-    out
+    let region = new_region(None, Vec::new());
+    watch_show(backend, sv, &region, &anchor, scope, None);
+    region_nodes(&region, anchor)
 }
 
 pub(crate) fn mount_dynamic_view<B: DomBackend>(
@@ -70,56 +17,10 @@ pub(crate) fn mount_dynamic_view<B: DomBackend>(
     dv: &DynamicView,
     scope: Scope,
 ) -> Vec<B::Node> {
-    let dv = dv.clone();
-    let backend = backend.clone();
-    let svg = backend.svg_ns();
     let anchor = backend.create_text("");
-    let anchor_ref = anchor.clone();
-
-    struct DynViewState<N> {
-        branch_scope: Option<Scope>,
-        nodes: Vec<N>,
-    }
-
-    let state = Rc::new(RefCell::new(DynViewState {
-        branch_scope: None,
-        nodes: Vec::new(),
-    }));
-    let state_eff = state.clone();
-
-    let _ = Effect::new_in(scope, move || {
-        let _ns = NsGuard::enter(&backend, svg);
-        let (old_scope, old_nodes) = {
-            let mut st = state_eff.borrow_mut();
-            (st.branch_scope.take(), std::mem::take(&mut st.nodes))
-        };
-
-        if let Some(sc) = old_scope {
-            sc.dispose_all();
-        }
-        for n in old_nodes {
-            backend.remove_node(&n);
-        }
-
-        let next_scope = scope.child();
-        let sub_view = next_scope.run(|| dv.build());
-        let new_nodes = next_scope.run(|| backend.build_view(&sub_view, next_scope));
-
-        if backend.has_parent(&anchor_ref) {
-            for n in &new_nodes {
-                backend.insert_before_anchor(&anchor_ref, n, &anchor_ref);
-            }
-            finish_region_update(&backend, &anchor_ref);
-        }
-
-        let mut st = state_eff.borrow_mut();
-        st.branch_scope = Some(next_scope);
-        st.nodes = new_nodes;
-    });
-
-    let mut out = state.borrow().nodes.clone();
-    out.push(anchor);
-    out
+    let region = new_region(None, Vec::new());
+    watch_dynamic(backend, dv, &region, &anchor, scope, None);
+    region_nodes(&region, anchor)
 }
 
 pub(crate) struct ListState<N> {

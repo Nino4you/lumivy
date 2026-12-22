@@ -7,6 +7,8 @@
 //! On native targets `mount` and `hydrate` fall back to
 //! [`lumivy_view::render_to_string`] so the same code path is testable without a browser.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 // Native builds use the renderer only through `__native` (no hydration),
 // so the hydration half and the test helpers are unused there.
 #[cfg_attr(all(not(target_arch = "wasm32"), not(test)), allow(dead_code))]
@@ -19,6 +21,8 @@ mod hydrate;
 #[cfg_attr(not(test), allow(dead_code))]
 mod native_dom;
 mod reconcile;
+#[cfg_attr(all(not(target_arch = "wasm32"), not(test)), allow(dead_code))]
+mod region;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(any(
