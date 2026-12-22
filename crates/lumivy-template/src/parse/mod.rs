@@ -1,6 +1,6 @@
 mod attrs;
 
-use crate::ast::Node;
+use crate::ast::{Node, Prop};
 use crate::cursor::{
     compile_error, is_nondecimal_numeric, is_string_literal, numeric_literal_text, Cursor,
     BAD_NUMERIC_MSG,
@@ -144,7 +144,7 @@ fn parse_component(
     path_segs: Vec<Ident>,
     tag_span: Span,
 ) -> Result<Node, TokenStream> {
-    let mut args: Vec<TokenStream> = Vec::new();
+    let mut props: Vec<Prop> = Vec::new();
     let self_closing = loop {
         if c.is_eof() {
             return Err(compile_error(
@@ -161,7 +161,14 @@ fn parse_component(
             c.next();
             break false;
         }
-        let (_prop_name, prop_span) = parse_name(c)?;
+        let (prop_name, prop_span) = parse_name(c)?;
+        let name = Ident::new(&prop_name.replace('-', "_"), prop_span);
+        let mut push = |value| {
+            props.push(Prop {
+                name: name.clone(),
+                value,
+            })
+        };
         if c.peek_punct('=') {
             c.next();
             // Negative numeric prop: `-1` arrives as punct + literal.
@@ -175,20 +182,20 @@ fn parse_component(
                         return Err(compile_error(l.span(), BAD_NUMERIC_MSG));
                     }
                 }
-                args.push(TokenStream::from_iter([minus, lit]));
+                push(TokenStream::from_iter([minus, lit]));
                 continue;
             }
             match c.next() {
                 Some(TokenTree::Literal(lit))
                     if is_string_literal(&lit) || numeric_literal_text(&lit).is_some() =>
                 {
-                    args.push(TokenStream::from(TokenTree::Literal(lit)));
+                    push(TokenStream::from(TokenTree::Literal(lit)));
                 }
                 Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
                     if g.stream().is_empty() {
                         return Err(compile_error(g.span(), "empty `{}` prop expression"));
                     }
-                    args.push(g.stream());
+                    push(g.stream());
                 }
                 Some(TokenTree::Literal(lit)) if is_nondecimal_numeric(&lit) => {
                     return Err(compile_error(lit.span(), BAD_NUMERIC_MSG));
@@ -202,7 +209,7 @@ fn parse_component(
                 }
             }
         } else {
-            args.push(TokenStream::from(TokenTree::Ident(Ident::new(
+            push(TokenStream::from(TokenTree::Ident(Ident::new(
                 "true", prop_span,
             ))));
         }
@@ -256,7 +263,7 @@ fn parse_component(
 
     Ok(Node::Component {
         path: path_segs,
-        args,
+        props,
         children,
     })
 }

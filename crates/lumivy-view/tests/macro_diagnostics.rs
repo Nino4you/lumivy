@@ -157,6 +157,71 @@ const CASES: &[(&str, &str, &str)] = &[
         r##"{ let s = lumivy_core::signal(0i32); view! { <input bind:value={s} /> } }"##,
         "mismatched types",
     ),
+    (
+        "prop_unknown",
+        r##"{ #[component] fn Tag(label: &str) -> View { view! { <b>{label}</b> } } view! { <Tag lable="x" label="y" /> } }"##,
+        "`<Tag>` has no prop `lable`; did you mean `label`?",
+    ),
+    (
+        "prop_unknown_list",
+        r##"{ #[component] fn Tag(label: &str, size: u8) -> View { view! { <b>{label}{size}</b> } } view! { <Tag label="y" size=1 color="red" /> } }"##,
+        "`<Tag>` has no prop `color`; its props are `label`, `size`",
+    ),
+    (
+        "prop_missing",
+        r##"{ #[component] fn Tag(label: &str, size: u8, #[prop(default)] on: bool) -> View { view! { <b class:on={on}>{label}{size}</b> } } view! { <Tag /> } }"##,
+        "missing props `label`, `size` on `<Tag>`",
+    ),
+    (
+        "prop_duplicate",
+        r##"{ #[component] fn Tag(label: &str) -> View { view! { <b>{label}</b> } } view! { <Tag label="a" label="b" /> } }"##,
+        "duplicate prop `label` on `<Tag>`",
+    ),
+    (
+        "prop_type",
+        r##"{ #[component] fn Tag(label: &str, size: u8) -> View { view! { <b>{label}{size}</b> } } view! { <Tag size="big" label="a" /> } }"##,
+        "mismatched types",
+    ),
+    (
+        "prop_no_children",
+        r##"{ #[component] fn Tag(label: &str) -> View { view! { <b>{label}</b> } } view! { <Tag label="a">"x"</Tag> } }"##,
+        "`<Tag>` takes no children; add a `children: View` parameter to the component",
+    ),
+    (
+        "prop_children_missing",
+        r##"{ #[component] fn Tag(children: View) -> View { view! { <b>{children}</b> } } view! { <Tag /> } }"##,
+        "`<Tag>` needs children: write `<Tag>..</Tag>`",
+    ),
+    (
+        "prop_children_twice",
+        r##"{ #[component] fn Tag(children: View) -> View { view! { <b>{children}</b> } } view! { <Tag children={View::Empty}>"x"</Tag> } }"##,
+        "`<Tag>` gets `children` twice",
+    ),
+    (
+        "prop_optional_type",
+        r##"{ #[component] fn Tag(#[prop(optional)] n: u8) -> View { view! { <b>{n}</b> } } }"##,
+        "`#[prop(optional)]` needs the type `Option<..>`",
+    ),
+    (
+        "prop_default_generic",
+        r##"{ #[component] fn Tag<T: std::fmt::Display + 'static>(#[prop(default = 1)] n: T) -> View { view! { <b>{n}</b> } } }"##,
+        "`#[prop(default = ..)]` cannot be used with a generic type",
+    ),
+    (
+        "prop_attr_unknown",
+        r##"{ #[component] fn Tag(#[prop(defualt)] n: u8) -> View { view! { <b>{n}</b> } } }"##,
+        "expected `#[prop(default)]`, `#[prop(default = value)]`",
+    ),
+    (
+        "component_lowercase",
+        r##"{ #[component] fn tag() -> View { View::Empty } }"##,
+        "component names start with an uppercase letter",
+    ),
+    (
+        "positional_props_warn",
+        r##"{ #[deny(deprecated)] { #[allow(non_snake_case)] fn Tag(a: &str, b: &str) -> View { view! { <b>{a}{b}</b> } } view! { <Tag a="x" b="y" /> } } }"##,
+        "Put `#[component]` on the function",
+    ),
 ];
 
 /// (case, token whose last occurrence in the generated line 2 must carry the
@@ -171,6 +236,12 @@ const SPAN_CASES: &[(&str, &str, usize)] = &[
     ("attr_unsupported_type", "vec!", 0),
     ("numeric_hex_attr", "0x10", 0),
     ("numeric_suffixed_attr", "1u8", 0),
+    ("prop_unknown", "lable", 0),
+    ("prop_missing", "Tag", 0),
+    ("prop_duplicate", "label=\"b\"", 0),
+    ("prop_type", "\"big\"", 0),
+    ("prop_optional_type", "u8", 0),
+    ("positional_props_warn", "Tag", 0),
 ];
 
 /// Builds a single scratch crate containing one binary per case and runs
@@ -196,7 +267,7 @@ fn nested_cargo_check(cases: &[(&str, &str, &str)]) -> String {
     fs::write(root.join("Cargo.toml"), cargo_toml).expect("write Cargo.toml");
 
     for (name, body, _expected) in cases {
-        let source = format!("use lumivy_view::view;\nfn main() {{ let _ = {body}; }}\n");
+        let source = format!("#[allow(unused_imports)] use lumivy_view::{{component, view, View}};\nfn main() {{ let _ = {body}; }}\n");
         fs::write(bin_dir.join(format!("{name}.rs")), source).expect("write case");
     }
 

@@ -36,6 +36,7 @@ pub struct Element {
 /// `#[non_exhaustive]`: new variants can arrive in a minor release. Only
 /// renderers should match on it, with a `_` arm.
 #[allow(clippy::large_enum_variant)]
+#[derive(Default)]
 #[non_exhaustive]
 pub enum View {
     Element(Element),
@@ -64,6 +65,7 @@ pub enum View {
     Template(TemplateView),
     /// Async streaming suspense boundary (`suspense_future`).
     AsyncSuspense(AsyncSuspenseView),
+    #[default]
     Empty,
 }
 

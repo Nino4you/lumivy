@@ -42,11 +42,18 @@ pub(crate) struct ElementNode {
 }
 
 #[derive(Clone)]
+pub(crate) struct Prop {
+    /// Name with `-` replaced by `_`.
+    pub(crate) name: Ident,
+    pub(crate) value: TokenStream,
+}
+
+#[derive(Clone)]
 pub(crate) enum Node {
     Element(ElementNode),
     Component {
         path: Vec<Ident>,
-        args: Vec<TokenStream>,
+        props: Vec<Prop>,
         children: Option<Vec<Node>>,
     },
     Fragment(Vec<Node>),

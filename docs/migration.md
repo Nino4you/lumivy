@@ -55,6 +55,29 @@ effect(move || { if first.replace(false) { b.get(); } work(); });
 effect(move || { b.get(); work(); });
 ```
 
+### Named component props
+
+Props of a plain function are still passed in written order, but a tag with
+two or more props now gives a deprecation warning, because swapped props go
+unnoticed. Add `#[component]` to the function and name the parameter for the
+tag's content `children`:
+
+```rust,ignore
+// before
+#[allow(non_snake_case)]
+fn Card(title: &str, level: u8, body: View) -> View { .. }
+
+// after
+#[component]
+fn Card(title: &str, #[prop(default = 2)] level: u8, children: View) -> View { .. }
+```
+
+Attribute names in `view!` must then match the parameter names. Direct calls
+such as `Card("Hi", 2, body)` keep working.
+
+A tag must name an item. A local variable with an uppercase name
+(`let Row = || ..; view! { <Row /> }`) no longer compiles, write `{Row()}`.
+
 ### Portals are not in the server HTML
 
 `portal` renders nothing in SSR, the browser adds the content during

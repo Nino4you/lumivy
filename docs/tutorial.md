@@ -32,13 +32,13 @@ assert!(html.contains("Klicks: 0"));
 
 ## 2. Komponenten & PascalCase-Syntax
 
-Komponenten sind normale Rust-Funktionen (`fn(...) -> View`) und können direkt in
-`view!` als `<Component>` aufgerufen werden:
+Komponenten sind Rust-Funktionen (`fn(...) -> View`) mit `#[component]`. In `view!`
+stehen sie als `<Component>`, ihre Props werden über den Namen zugeordnet:
 
 ```rust
-use lumivy::{view, View};
+use lumivy::{component, view, View};
 
-#[allow(non_snake_case)]
+#[component]
 fn Card(title: &str, children: View) -> View {
     view! {
         <section class="card">
@@ -56,6 +56,9 @@ pub fn page() -> View {
     }
 }
 ```
+
+Props mit `#[prop(default)]`, `#[prop(default = wert)]` oder `#[prop(optional)]` dürfen
+fehlen. Mehr dazu steht in [syntax.md](syntax.md#9-components).
 
 ## 3. Dynamische Klassen, Styles, `show_or` und `for_each`
 

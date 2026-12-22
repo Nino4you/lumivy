@@ -1,4 +1,4 @@
-use crate::ast::{AttrKind, ElementNode, Node};
+use crate::ast::{AttrKind, ElementNode, Node, Prop};
 use crate::tok::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
 fn push_path(out: &mut Vec<TokenTree>, krate: &[TokenTree], item: &str) {
@@ -333,32 +333,117 @@ fn push_field_assign(out: &mut Vec<TokenTree>, target: &Ident, field: &str, val:
     out.push(TokenTree::Punct(Punct::new(';', Spacing::Alone)));
 }
 
+/// Whether `use path` can import the component. Associated functions and
+/// enum variants (`Type::name`) stay plain calls.
+fn is_importable(path: &[Ident]) -> bool {
+    match path {
+        [.., parent, _] => !parent.to_string().starts_with(char::is_uppercase),
+        _ => true,
+    }
+}
+
+/// `#[allow(unused_imports)] use target;`
+fn push_use(out: &mut Vec<TokenTree>, target: impl IntoIterator<Item = TokenTree>) {
+    let s = Span::call_site();
+    out.push(TokenTree::Punct(Punct::new('#', Spacing::Alone)));
+    out.push(bracket(
+        [
+            TokenTree::Ident(Ident::new("allow", s)),
+            paren(TokenStream::from(TokenTree::Ident(Ident::new(
+                "unused_imports",
+                s,
+            )))),
+        ]
+        .into_iter()
+        .collect(),
+    ));
+    out.push(TokenTree::Ident(Ident::new("use", s)));
+    out.extend(target);
+    out.push(TokenTree::Punct(Punct::new(';', Spacing::Alone)));
+}
+
+/// Calls a component. Its props are named if the function has
+/// `#[component]` and positional if not, which only name resolution knows:
+/// the attribute defines a macro with the component's name. So a macro alias
+/// is set twice, and the inner import wins where that macro exists:
+///
+/// ```text
+/// {
+///     use krate::__positional_call as __lumivy_component;
+///     {
+///         use Card as __lumivy_component; // fn, plus macro if there is one
+///         {
+///             use {}; // own scope, or the import waits for the call below
+///             Into::<View>::into(__lumivy_component! { .. })
+///         }
+///     }
+/// }
+/// ```
 fn emit_component(
     krate: &[TokenTree],
     path: Vec<Ident>,
-    mut args: Vec<TokenStream>,
+    props: Vec<Prop>,
     children: Option<Vec<Node>>,
 ) -> TokenStream {
+    const ALIAS: &str = "__lumivy_component";
     let s = Span::call_site();
-    if let Some(ch) = children {
-        args.push(emit_nodes(krate, ch));
-    }
-    let mut call_args = Vec::new();
-    for (i, a) in args.into_iter().enumerate() {
-        if i > 0 {
-            call_args.push(TokenTree::Punct(Punct::new(',', Spacing::Alone)));
-        }
-        call_args.extend(a);
-    }
-    let mut call = Vec::new();
+    let tag_span = path.last().map_or(s, Ident::span);
+    let importable = is_importable(&path);
+    let mut callee = Vec::new();
     for (i, seg) in path.into_iter().enumerate() {
         if i > 0 {
-            call.push(TokenTree::Punct(Punct::new(':', Spacing::Joint)));
-            call.push(TokenTree::Punct(Punct::new(':', Spacing::Alone)));
+            callee.push(TokenTree::Punct(Punct::new(':', Spacing::Joint)));
+            callee.push(TokenTree::Punct(Punct::new(':', Spacing::Alone)));
         }
-        call.push(TokenTree::Ident(seg));
+        callee.push(TokenTree::Ident(seg));
     }
-    call.push(paren(call_args.into_iter().collect()));
+
+    let call: TokenStream = if importable {
+        // alias! { (krate) (path) { name (value) .. } [children] (wrapper) }
+        let mut input = vec![
+            paren(krate.iter().cloned().collect()),
+            paren(callee.iter().cloned().collect()),
+        ];
+        // Two unnamed props can be swapped without an error.
+        let mut wrapper = Vec::new();
+        if props.len() > 1 {
+            push_path(&mut wrapper, krate, "__view_convert");
+            wrapper.push(TokenTree::Punct(Punct::new(':', Spacing::Joint)));
+            wrapper.push(TokenTree::Punct(Punct::new(':', Spacing::Alone)));
+            wrapper.push(TokenTree::Ident(Ident::new("positional_props", tag_span)));
+        }
+        let mut named = Vec::new();
+        for p in props {
+            named.push(TokenTree::Ident(p.name));
+            named.push(paren(p.value));
+        }
+        input.push(brace(named.into_iter().collect()));
+        input.push(bracket(match children {
+            None => TokenStream::new(),
+            Some(ch) if ch.is_empty() => {
+                TokenStream::from(TokenTree::Ident(Ident::new("empty", s)))
+            }
+            Some(ch) => TokenStream::from(paren(emit_nodes(krate, ch))),
+        }));
+        input.push(paren(wrapper.into_iter().collect()));
+        [
+            TokenTree::Ident(Ident::new(ALIAS, s)),
+            TokenTree::Punct(Punct::new('!', Spacing::Alone)),
+            brace(input.into_iter().collect()),
+        ]
+        .into_iter()
+        .collect()
+    } else {
+        let mut args = Vec::new();
+        let children = children.map(|ch| emit_nodes(krate, ch));
+        for value in props.into_iter().map(|p| p.value).chain(children) {
+            args.extend(value);
+            args.push(TokenTree::Punct(Punct::new(',', Spacing::Alone)));
+        }
+        let mut call = callee.clone();
+        call.push(paren(args.into_iter().collect()));
+        call.into_iter().collect()
+    };
 
     let mut into_call = Vec::new();
     push_std_path(&mut into_call, &["core", "convert", "Into"]);
@@ -370,8 +455,27 @@ fn emit_component(
     into_call.push(TokenTree::Punct(Punct::new(':', Spacing::Joint)));
     into_call.push(TokenTree::Punct(Punct::new(':', Spacing::Alone)));
     into_call.push(TokenTree::Ident(Ident::new("into", s)));
-    into_call.push(paren(call.into_iter().collect()));
-    into_call.into_iter().collect()
+    into_call.push(paren(call));
+    if !importable {
+        return into_call.into_iter().collect();
+    }
+
+    let alias = [
+        TokenTree::Ident(Ident::new("as", s)),
+        TokenTree::Ident(Ident::new(ALIAS, s)),
+    ];
+    let mut scope = Vec::new();
+    push_use(&mut scope, [brace(TokenStream::new())]);
+    scope.extend(into_call);
+    let mut inner = Vec::new();
+    push_use(&mut inner, callee.into_iter().chain(alias.clone()));
+    inner.push(brace(scope.into_iter().collect()));
+    let mut outer = Vec::new();
+    let mut fallback = Vec::new();
+    push_path(&mut fallback, krate, "__positional_call");
+    push_use(&mut outer, fallback.into_iter().chain(alias));
+    outer.push(brace(inner.into_iter().collect()));
+    TokenStream::from(brace(outer.into_iter().collect()))
 }
 
 fn has_no_extras(el: &ElementNode) -> bool {
@@ -853,9 +957,9 @@ pub(crate) fn emit_node(krate: &[TokenTree], node: Node) -> TokenStream {
         Node::Fragment(children) => emit_nodes(krate, children),
         Node::Component {
             path,
-            args,
+            props,
             children,
-        } => emit_component(krate, path, args, children),
+        } => emit_component(krate, path, props, children),
         Node::Element(el) => {
             if let Some(tpl) = crate::template::try_emit_element_template(krate, &el) {
                 emit_wasm_cfg_pair(tpl, crate::template::in_native(|| emit_element(krate, el)))

@@ -24,12 +24,12 @@ let ui = view! {
 };
 ```
 
-Signals and computeds are `Copy` handles — no `.clone()` noise inside closures, and reactive expressions bind directly inside `view!` without manual mirror effects. Components are plain functions returning a view (and the `el(...)` builder API remains available whenever you prefer pure Rust chaining):
+Signals and computeds are `Copy` handles — no `.clone()` noise inside closures, and reactive expressions bind directly inside `view!` without manual mirror effects. Components are functions with named props (and the `el(...)` builder API remains available whenever you prefer pure Rust chaining):
 
 ```rust
-use lumivy::{view, View};
+use lumivy::{component, view, View};
 
-#[allow(non_snake_case)]
+#[component]
 fn Card(children: View) -> View {
     view! { <div class="card">{children}</div> }
 }

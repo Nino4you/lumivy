@@ -32,13 +32,13 @@ assert!(html.contains("Clicks: 0"));
 
 ## 2. Components and PascalCase syntax
 
-Components are plain Rust functions (`fn(...) -> View`). Call them in
-`view!` as `<Component>`:
+Components are Rust functions (`fn(...) -> View`) with `#[component]`. Call them
+in `view!` as `<Component>`; props are matched by name:
 
 ```rust
-use lumivy::{view, View};
+use lumivy::{component, view, View};
 
-#[allow(non_snake_case)]
+#[component]
 fn Card(title: &str, children: View) -> View {
     view! {
         <section class="card">
@@ -56,6 +56,9 @@ pub fn page() -> View {
     }
 }
 ```
+
+Props with `#[prop(default)]`, `#[prop(default = value)]` or `#[prop(optional)]` can be
+left out. See the [syntax guide](https://github.com/Nino4you/lumivy/blob/main/docs/syntax.md#9-components).
 
 ## 3. Dynamic classes, styles, `show_or` and `for_each`
 
