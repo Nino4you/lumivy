@@ -23,6 +23,8 @@ in the first shell, and their resolved views arrive later as out-of-order
 - `render_to_async_writer_with(&view, &mut writer, options).await` — the same
   with `StreamOptions`. `StreamOptions::with_client_swap()` adds the inline
   swap helper, so the browser needs no other code.
+  `StreamOptions::nonce(&nonce)` puts a CSP nonce on every inline script. Use
+  a fresh random value per response.
 
 ```rust
 use lumivy::{render_to_async_writer, suspense_future, view};
@@ -139,9 +141,10 @@ boundary takes one of these paths:
 browser runs their future after mount or hydration and replaces the fallback.
 A region that a stream already swapped in is rebuilt on the client.
 
-Keys must be unique on a page. They are reduced to `[A-Za-z0-9_.:-]`; an
-empty or all-digit key gets a `k` prefix, so keys never collide with the
-numeric labels of `suspense_future`.
+Keys must be unique on a page. Any string works: keys with characters outside
+`[A-Za-z0-9_.:-]`, empty and all-digit keys are encoded, so two different keys
+never share a label and none collides with the numeric labels of
+`suspense_future`.
 
 `render_to_string`, `render_to_writer` and synchronous SSR keep rendering the
 fallback, so the same view tree works without async streaming.

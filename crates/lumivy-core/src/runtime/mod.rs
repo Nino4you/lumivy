@@ -168,7 +168,7 @@ impl Runtime {
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    pub(super) fn enter_prop(&self) -> PropGuard<'_> {
+    pub(crate) fn enter_prop(&self) -> PropGuard<'_> {
         self.state.set(self.state.get() + STATE_PROP_UNIT);
         PropGuard(self)
     }

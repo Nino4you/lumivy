@@ -2,7 +2,7 @@ use super::mock_dom::MockDom;
 use crate::backend::DomBackend;
 use crate::hydrate::hydrate_view;
 use lumivy_core::{signal, Scope};
-use lumivy_view::{dyn_view, el, show, view, NodeRef, View};
+use lumivy_view::{dyn_view, el, portal, render_to_string, show, view, NodeRef, View};
 
 #[test]
 fn hydrate_reuses_existing_ssr_dom_without_recreating_elements() {
@@ -294,4 +294,39 @@ fn lens_hydration_report_accumulates_across_islands() {
     assert_eq!(report.unexpected, 0, "{report:?}");
     assert_eq!(report.mismatched_signals(), 1, "{report:?}");
     scope.dispose();
+}
+
+#[test]
+fn a_portal_leaves_the_nodes_around_it_reusable() {
+    let clicks = signal(0u32);
+    let tree = view! {
+        <main>
+            {portal("#modal", view! { <dialog>"Hi"</dialog> })}
+            <button on:click={move || clicks.update(|n| *n += 1)}>"Go"</button>
+        </main>
+    };
+    assert_eq!(render_to_string(&tree), "<main><button>Go</button></main>");
+
+    let (dom, root) = MockDom::new();
+    let main = dom.alloc_el("main".into());
+    let button = dom.alloc_el("button".into());
+    let label = dom.alloc_text("Go".into());
+    dom.append_to_root(&button, vec![label]);
+    dom.append_to_root(&main, vec![button]);
+    dom.append_to_root(&root, vec![main]);
+    let modal = dom.add_portal_target("#modal");
+    let before = dom.state.borrow().ops.elements;
+
+    let scope = Scope::new();
+    let mut cursor = dom.first_child(&root);
+    scope.run(|| {
+        let _ = hydrate_view(&dom, &tree, &root, &mut cursor, scope);
+    });
+    assert_eq!(
+        dom.state.borrow().ops.elements,
+        before + 1,
+        "only the dialog"
+    );
+    assert_eq!(dom.render_native(&root), "<main><button>Go</button></main>");
+    assert_eq!(dom.render_native(&modal), "<div><dialog>Hi</dialog></div>");
 }

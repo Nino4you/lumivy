@@ -14,6 +14,7 @@ const NODES = [null];
 const TEMPLATES = [];
 const WALKS = [];
 const LISTENERS = [null];
+const FREE_LISTENERS = [];
 const DECODER = new TextDecoder('utf-8');
 const SVG = 'http://www.w3.org/2000/svg';
 let CUR_EV = null;
@@ -222,6 +223,7 @@ export function lumivy_op(op, a, b, c) {
             if (rec) {
                 rec[0].removeEventListener(rec[1], rec[2]);
                 LISTENERS[a] = null;
+                FREE_LISTENERS.push(a);
             }
             return 0;
         }
@@ -308,8 +310,8 @@ export function lumivy_str_op(op, id, a, b) {
             try { DISPATCH(1, hid); } finally { CUR_EV = prev; }
         };
         e.addEventListener(a, fn);
-        const lid = LISTENERS.length;
-        LISTENERS.push([e, a, fn]);
+        const lid = FREE_LISTENERS.pop() || LISTENERS.length;
+        LISTENERS[lid] = [e, a, fn];
         return lid;
     }
     if (op === 17) {

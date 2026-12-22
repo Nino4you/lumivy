@@ -1,5 +1,5 @@
 //! Concise HTML tag builder helpers: `div().class("x").child("hi")`.
-//! `script` and `style` are omitted because their text content would be HTML-escaped; `el("script")` remains available.
+//! `script` and `style` are omitted because their text is raw, not HTML; use `el("script")` and `el("style")`.
 
 use crate::{el, ElementBuilder};
 

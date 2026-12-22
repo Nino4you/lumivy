@@ -51,7 +51,7 @@ Skip duplicate initial client fetches after SSR by serializing preloaded payload
   - Attach via `view! { <input ref={nr} on:mount={...} /> }` or `ElementBuilder`.
   - On `wasm32`: `node_ref_element(&nr) -> Option<web_sys::Element>`, `node_ref_focus(&nr) -> bool`.
   - `on:mount` fires after elements are attached to the container/parent; `Scope::dispose()` clears `NodeRef`.
-- **Portals**: `portal("#modal-root", child)` mounts `child` into the matching selector (or `body`), flushes its `on_mount` hooks, and removes portaled nodes when the owning `Scope` disposes.
+- **Portals**: `portal("#modal-root", child)` mounts `child` into the matching selector (or `body`), flushes its `on_mount` hooks, and removes portaled nodes when the owning `Scope` disposes. SSR leaves portals out; hydration creates them.
 - **Controlled Elements**:
   - `<input>`, `<textarea>`, `<select>` support `value` two-way sync via a bound `value` attribute plus `on:input` / `on:change` handlers, or `bind:value={sig}` (`<input>`/`<textarea>`/`<select>`, `Signal<String>` only), which writes the signal on each input event and syncs the `value` property on updates.
   - `<input type="checkbox">` supports `bind:checked={sig}` (`Signal<bool>` only): the signal drives the `checked` attribute and the `checked` property, and each `change` event reads the target's checked state. A bound `checked` attribute (`checked={sig}`) also syncs the `checked` property on every update, so programmatic changes apply after user interaction and after `form.reset()`.

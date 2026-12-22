@@ -37,6 +37,7 @@ Rules:
 - The return type is `Result<T, ServerFnError>`.
 - Arguments and `T` implement [`Transfer`](#data-transfer).
 - One `server_fn!` block holds one function. Doc comments and `pub` are kept.
+- Use the macro at module level, not inside a function body.
 
 ## Wiring the server
 

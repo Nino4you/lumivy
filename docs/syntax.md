@@ -649,7 +649,7 @@ assert_eq!(render_to_string(&field), r#"<input type="text" value="Ada">"#);
 
 `lumivy::html` covers 110 elements: `a`, `abbr`, `address`, `area`, `article`, `aside`, `audio`, `b`, `base`, `bdi`, `bdo`, `blockquote`, `body`, `br`, `button`, `canvas`, `caption`, `cite`, `code`, `col`, `colgroup`, `data`, `datalist`, `dd`, `del`, `details`, `dfn`, `dialog`, `div`, `dl`, `dt`, `em`, `embed`, `fieldset`, `figcaption`, `figure`, `footer`, `form`, `h1` to `h6`, `head`, `header`, `hgroup`, `hr`, `html`, `i`, `iframe`, `img`, `input`, `ins`, `kbd`, `label`, `legend`, `li`, `link`, `main`, `map`, `mark`, `menu`, `meta`, `meter`, `nav`, `noscript`, `object`, `ol`, `optgroup`, `option`, `output`, `p`, `picture`, `pre`, `progress`, `q`, `rp`, `rt`, `ruby`, `s`, `samp`, `search`, `section`, `select`, `slot`, `small`, `source`, `span`, `strong`, `sub`, `summary`, `sup`, `table`, `tbody`, `td`, `template`, `textarea`, `tfoot`, `th`, `thead`, `time`, `title`, `tr`, `track`, `u`, `ul`, `var`, `video`, `wbr`.
 
-Excluded: `script` and `style`. They are raw-text elements, and SSR escapes text children. `svg` and `math` are not HTML elements. Use `el("script")` or `el("svg")` for those tags. See Pitfalls.
+Excluded: `script` and `style`. They hold code, not text. `svg` and `math` are not HTML elements. Use `el("script")` or `el("svg")` for those tags. See Pitfalls.
 
 ## 12. Pitfalls
 
@@ -848,9 +848,9 @@ assert_eq!(render_to_string(&v), r#"<div class="next active">x</div>"#);
 
 In the browser, updating `extra` rewrites the base `class` and then re-applies the current `active` toggle, so the element ends up with both the new value and `active` while the toggle is true, and with just the new value once it is false.
 
-### `<script>` and `<style>` text is escaped
+### `<script>` and `<style>` text is not escaped
 
-SSR escapes every text child, but `<script>`/`<style>` are raw-text elements (no entity decoding), so escaped code will not run as written — hence no `script`/`style` helper in `lumivy::html` (§11), and `el("script")` has the same escaping. Do not put raw JavaScript or CSS in their text children:
+`<script>`/`<style>` are raw-text elements: browsers do not decode entities in them. SSR therefore writes their text as is and only neutralizes sequences that would end the element early (`</script`, `<!--`, `</style`). That keeps the HTML intact but does not make untrusted input safe: never build JavaScript or CSS from user data.
 
 ```rust
 use lumivy::{el, render_to_string};
@@ -858,7 +858,7 @@ use lumivy::{el, render_to_string};
 let v = el("script").child("if (a < b && c) { x = \"y\"; }").build();
 assert_eq!(
     render_to_string(&v),
-    r#"<script>if (a &lt; b &amp;&amp; c) { x = &quot;y&quot;; }</script>"#
+    r#"<script>if (a < b && c) { x = "y"; }</script>"#
 );
 ```
 

@@ -498,6 +498,15 @@ fn push_escaped_html(out: &mut String, s: &str, attr: bool) {
     }
 }
 
+/// The HTML parser drops one newline right after `<pre>`.
+fn push_pre_newline(tag: &str, children: &[FlatChild], html: &mut String) {
+    if tag == "pre"
+        && matches!(children.first(), Some(FlatChild::StaticText(s)) if s.starts_with('\n'))
+    {
+        html.push('\n');
+    }
+}
+
 fn flat_el_needs_walk(
     el: &ElementNode,
     _parent_table_tag: Option<&str>,
@@ -637,6 +646,7 @@ fn emit_static_element_html(
         let next_btn = in_button || tag == "button";
         let mut flat = Vec::new();
         let _ = flatten_children(&el.children, tc, next_p, next_a, next_btn, &mut flat);
+        push_pre_newline(tag, &flat, html);
         for c in flat {
             match c {
                 FlatChild::StaticText(s) => push_escaped_html(html, &s, false),
@@ -688,6 +698,7 @@ fn compile_element(
         let mut cur_child: Option<usize> = None;
         let mut prev_static_u16: Option<u16> = None;
 
+        push_pre_newline(tag, &flat, &mut out.html);
         // Precompute which child is the last walked one so we can skip trailing `PARENT` at root.
         for child in flat {
             match child {

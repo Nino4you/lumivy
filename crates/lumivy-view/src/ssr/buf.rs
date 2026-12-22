@@ -19,7 +19,7 @@ pub(super) fn estimate_capacity(view: &View) -> usize {
         View::DynamicText(dt) => dt.est_len(),
         View::DynamicView(_) | View::Show(_) => 64,
         View::KeyedList(kl) => kl.len_untracked().saturating_mul(48),
-        View::Portal { child, .. } => estimate_capacity(child),
+        View::Portal { .. } => 0,
         View::Fragment(children) => children
             .iter()
             .fold(0usize, |n, c| n.saturating_add(estimate_capacity(c))),

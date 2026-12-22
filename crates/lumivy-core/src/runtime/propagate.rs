@@ -170,7 +170,7 @@ impl Runtime {
     }
 
     #[inline]
-    pub(super) fn flush_effects(&self) {
+    pub(crate) fn flush_effects(&self) {
         if unsafe { (&*self.effect_queue.get()).is_empty() } {
             return;
         }

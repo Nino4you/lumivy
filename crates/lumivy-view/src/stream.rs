@@ -8,6 +8,7 @@ use crate::ssr::render_streaming_shell;
 use crate::view::View;
 use lumivy_core::Transfer;
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -136,17 +137,23 @@ where
     }
 }
 
-/// Keep marker and selector safe: ASCII letters, digits, `_`, `-`, `.`, `:`.
+/// Make a key safe for markers and selectors without letting two keys meet.
+/// Plain keys stay as they are. All others start with `~`, and characters
+/// outside `[A-Za-z0-9.:-]` become `_` + hex code + `_`.
 fn clean_key(key: &str) -> Rc<str> {
-    let mut out = String::with_capacity(key.len() + 1);
-    if key.is_empty() || key.bytes().all(|b| b.is_ascii_digit()) {
-        out.push('k');
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | ':');
+    // Numbers alone are the labels of boundaries without a key.
+    if key.chars().any(|c| !c.is_ascii_digit()) && key.chars().all(|c| plain(c) || c == '_') {
+        return Rc::from(key);
     }
+    let mut out = String::with_capacity(key.len() + 8);
+    out.push('~');
     for c in key.chars() {
-        out.push(match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' | '.' | ':' => c,
-            _ => '_',
-        });
+        if plain(c) {
+            out.push(c);
+        } else {
+            let _ = write!(out, "_{:x}_", c as u32);
+        }
     }
     Rc::from(out)
 }
@@ -159,8 +166,8 @@ fn clean_key(key: &str) -> Rc<str> {
 /// twice. When no streamed value exists (client navigation, plain SSR) the
 /// browser runs `load` itself and swaps out the fallback.
 ///
-/// Keys must be unique on the page. Characters outside `[A-Za-z0-9_.:-]`
-/// become `_`.
+/// Keys must be unique on the page. Keys with characters outside
+/// `[A-Za-z0-9_.:-]` get an encoded label.
 ///
 /// ```rust
 /// use lumivy_view::{render_to_string, suspense_stream, view};
@@ -319,12 +326,64 @@ pub struct StreamOptions {
     /// `<script>$lumivySwap(ID)</script>` after each chunk, so the browser
     /// swaps resolved content in without any other client code.
     pub client_swap: bool,
+    nonce: Nonce,
+}
+
+/// A CSP nonce stored inline, so [`StreamOptions`] stays `Copy`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Nonce {
+    bytes: [u8; Nonce::MAX],
+    len: u8,
+}
+
+impl Nonce {
+    const MAX: usize = 128;
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+impl Default for Nonce {
+    fn default() -> Self {
+        Self {
+            bytes: [0; Self::MAX],
+            len: 0,
+        }
+    }
+}
+
+impl std::fmt::Debug for Nonce {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), f)
+    }
 }
 
 impl StreamOptions {
     /// Options with the inline client swap enabled.
     pub fn with_client_swap() -> Self {
-        Self { client_swap: true }
+        Self {
+            client_swap: true,
+            nonce: Nonce::default(),
+        }
+    }
+
+    /// Put `nonce` on every inline script, for a Content-Security-Policy with
+    /// `script-src 'nonce-...'`. Use a fresh random value per response.
+    ///
+    /// # Panics
+    ///
+    /// If `nonce` is empty, longer than 128 bytes or not base64 / base64url.
+    pub fn nonce(mut self, nonce: &str) -> Self {
+        let valid = !nonce.is_empty()
+            && nonce.len() <= Nonce::MAX
+            && nonce.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_' | b'=')
+            });
+        assert!(valid, "a CSP nonce must be 1 to 128 base64 characters");
+        self.nonce.bytes[..nonce.len()].copy_from_slice(nonce.as_bytes());
+        self.nonce.len = nonce.len() as u8;
+        self
     }
 }
 
@@ -352,6 +411,10 @@ pub async fn render_to_async_writer_with<W: AsyncWrite + Unpin + ?Sized>(
     let (shell, mut pending) = render_streaming_shell(view);
     write_chunk(writer, shell.as_bytes()).await?;
     let mut swap_written = false;
+    let script = match options.nonce.as_str() {
+        "" => "<script>".to_string(),
+        nonce => format!("<script nonce=\"{nonce}\">"),
+    };
 
     while !pending.is_empty() {
         let ready = std::future::poll_fn(|cx: &mut Context<'_>| {
@@ -375,7 +438,7 @@ pub async fn render_to_async_writer_with<W: AsyncWrite + Unpin + ?Sized>(
             let mut chunk = String::with_capacity(html.len() + extra + 128);
             if options.client_swap && !swap_written {
                 swap_written = true;
-                chunk.push_str("<script>");
+                chunk.push_str(&script);
                 chunk.push_str(STREAM_SWAP_JS);
                 chunk.push_str("</script>");
             }
@@ -391,7 +454,8 @@ pub async fn render_to_async_writer_with<W: AsyncWrite + Unpin + ?Sized>(
             chunk.push_str(&html);
             chunk.push_str("</template>");
             if options.client_swap {
-                chunk.push_str("<script>$lumivySwap(\"");
+                chunk.push_str(&script);
+                chunk.push_str("$lumivySwap(\"");
                 chunk.push_str(&done.label);
                 chunk.push_str("\")</script>");
             }

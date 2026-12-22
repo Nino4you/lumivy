@@ -29,6 +29,12 @@ Event handlers may close their own view and still read its signals until
 they return. In async code check `Signal::is_alive` before a read that
 follows an `.await`; writes need no check.
 
+### Portals are not in the server HTML
+
+`portal` renders nothing in SSR, the browser adds the content during
+hydration. Content that has to be in the first HTML, for search engines or
+without JavaScript, belongs outside a portal.
+
 ## 0.3 to 0.4
 
 The old `Router::current` field only warns. Exhaustive `match`es on
