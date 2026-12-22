@@ -200,7 +200,8 @@ impl<T> Signal<T> {
         self.header().pins.get() & SIGNAL_DETACHED != 0
     }
 
-    /// Release a [`Signal::pin`]; frees the allocation if its scope already went away.
+    /// Release a [`Signal::pin`]; frees the allocation if its scope already
+    /// went away, once no borrow or turn needs the value.
     #[inline]
     pub(crate) fn unpin(&self) {
         let header = self.header();
@@ -209,9 +210,10 @@ impl<T> Signal<T> {
         let next = pins - 1;
         header.pins.set(next);
         if next == SIGNAL_DETACHED {
-            let ptr = self.ptr as *mut SignalHeader;
+            let entry = (self.ptr as *mut SignalHeader, drop_signal_value::<T> as _);
+            // A caller further up the stack may still borrow the value.
             // The runtime is gone only while its thread shuts down.
-            let _ = RT.try_with(|rt| rt.free_signal(ptr, drop_signal_value::<T>));
+            let _ = RT.try_with(|rt| rt.retire_signal(entry));
         }
     }
 

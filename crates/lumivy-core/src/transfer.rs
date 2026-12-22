@@ -90,15 +90,25 @@ pub fn write_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// Streaming reader over one JSON document.
+/// Arrays and objects may be nested this deep. Readers recurse per level, and
+/// a stack overflow from hostile input would abort the whole process.
+const MAX_DEPTH: u32 = 128;
+
+/// Streaming reader over one JSON document. Input nested deeper than 128
+/// arrays and objects is rejected.
 pub struct JsonReader<'a> {
     src: &'a str,
     pos: usize,
+    depth: u32,
 }
 
 impl<'a> JsonReader<'a> {
     pub fn new(src: &'a str) -> Self {
-        Self { src, pos: 0 }
+        Self {
+            src,
+            pos: 0,
+            depth: 0,
+        }
     }
 
     fn ws(&mut self) {
@@ -234,12 +244,26 @@ impl<'a> JsonReader<'a> {
         Some(v)
     }
 
-    /// Read an array, calling `item` once per element.
-    pub fn array(&mut self, mut item: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
-        if !self.eat(b'[') {
+    /// Consume `open` and enter one nesting level.
+    fn open(&mut self, open: u8) -> Option<()> {
+        if self.depth == MAX_DEPTH || !self.eat(open) {
             return None;
         }
-        if self.eat(b']') {
+        self.depth += 1;
+        Some(())
+    }
+
+    /// Consume `close` and leave the current nesting level.
+    fn close(&mut self, close: u8) -> bool {
+        let closed = self.eat(close);
+        self.depth -= u32::from(closed);
+        closed
+    }
+
+    /// Read an array, calling `item` once per element.
+    pub fn array(&mut self, mut item: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
+        self.open(b'[')?;
+        if self.close(b']') {
             return Some(());
         }
         loop {
@@ -247,17 +271,15 @@ impl<'a> JsonReader<'a> {
             if self.eat(b',') {
                 continue;
             }
-            return self.eat(b']').then_some(());
+            return self.close(b']').then_some(());
         }
     }
 
     /// Read an object, calling `field` once per key. The callback must read
     /// or [`skip_value`](Self::skip_value) the value.
     pub fn object(&mut self, mut field: impl FnMut(&str, &mut Self) -> Option<()>) -> Option<()> {
-        if !self.eat(b'{') {
-            return None;
-        }
-        if self.eat(b'}') {
+        self.open(b'{')?;
+        if self.close(b'}') {
             return Some(());
         }
         loop {
@@ -269,7 +291,7 @@ impl<'a> JsonReader<'a> {
             if self.eat(b',') {
                 continue;
             }
-            return self.eat(b'}').then_some(());
+            return self.close(b'}').then_some(());
         }
     }
 
@@ -491,9 +513,7 @@ macro_rules! tuple_transfer {
             }
             #[allow(non_snake_case)]
             fn read_json(r: &mut JsonReader<'_>) -> Option<Self> {
-                if !r.eat(b'[') {
-                    return None;
-                }
+                r.open(b'[')?;
                 let mut first = true;
                 $(
                     if !first && !r.eat(b',') {
@@ -503,7 +523,7 @@ macro_rules! tuple_transfer {
                     let $name = $name::read_json(r)?;
                 )+
                 let _ = first;
-                r.eat(b']').then_some(($($name,)+))
+                r.close(b']').then_some(($($name,)+))
             }
         }
     };

@@ -332,7 +332,7 @@ impl Runtime {
 
     /// Release a signal whose scope is gone, now or when its turn or borrow ends.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn retire_signal(&self, entry: SignalDrop) {
+    pub(crate) fn retire_signal(&self, entry: SignalDrop) {
         if self.turn_depth.get() != 0 {
             self.retired.borrow_mut().push(entry);
             return;

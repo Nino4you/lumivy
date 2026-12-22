@@ -3,6 +3,7 @@
 ## Done on main (after 0.4.0)
 
 - **Branch-owned signals are freed**: replaced `dyn_view` / `show` branches and removed list rows release their signals, and stale handles are checked instead of reading freed memory (issue #29). Behavior change, see the [migration guide](migration.md#04-to-the-next-release).
+- **Server and memory safety fixes**: JSON nesting is limited to 128 levels, so a small hostile request can no longer abort a server, and a computed that disposes its own scope no longer frees a borrowed value.
 
 ## Done on main (unreleased, planned for 0.4)
 

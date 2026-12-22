@@ -156,3 +156,46 @@ fn nested_spawn_and_block_on() {
     assert_eq!(v, 42);
     assert_eq!(*log.borrow(), vec![1, 2]);
 }
+
+#[test]
+fn deeply_nested_json_is_rejected_without_recursing() {
+    for (open, close) in [("[", "]"), ("{\"a\":", "}")] {
+        let nested = |n: usize| {
+            format!(
+                "{{\"unknown\":{}1{},\"x\":2}}",
+                open.repeat(n),
+                close.repeat(n)
+            )
+        };
+        assert_eq!(Point::from_transfer(&nested(127)), Some(Point { x: 2 }));
+        assert_eq!(Point::from_transfer(&nested(128)), None);
+        assert_eq!(Point::from_transfer(&nested(1_000_000)), None);
+        let unclosed = format!("{{\"unknown\":{}", open.repeat(100_000));
+        assert_eq!(Point::from_transfer(&unclosed), None);
+    }
+    // Siblings do not add up.
+    let flat = format!("[{}[1]]", "[1],".repeat(500));
+    assert_eq!(Vec::<Vec<u8>>::from_transfer(&flat).unwrap().len(), 501);
+    let pairs = format!("[{}[1,2]]", "[1,2],".repeat(500));
+    assert_eq!(Vec::<(u8, u8)>::from_transfer(&pairs).unwrap().len(), 501);
+}
+
+#[derive(Debug, PartialEq)]
+struct Tree {
+    children: Vec<Tree>,
+}
+transfer!(Tree { children });
+
+#[test]
+fn recursive_types_stop_at_the_depth_limit() {
+    let json = |n: usize| "{\"children\":[".repeat(n) + &"]}".repeat(n);
+    assert!(Tree::from_transfer(&json(64)).is_some());
+    assert_eq!(Tree::from_transfer(&json(65)), None);
+    assert_eq!(Tree::from_transfer(&json(100_000)), None);
+}
+
+#[derive(Debug, PartialEq)]
+struct Point {
+    x: u32,
+}
+transfer!(Point { x });

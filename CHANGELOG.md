@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Signal::is_alive()` tells whether a signal was freed, for example after an
   `.await`.
 
+### Security
+
+- `JsonReader`, and with it every `Transfer` type and server function,
+  rejects JSON nested deeper than 128 arrays and objects. Before, a request
+  of about 100 KB could overflow the stack and abort the server process.
+  Affects 0.3.0 and 0.4.0.
+- A `computed` that disposed its own scope while its value was borrowed by
+  `with` / `with_untracked` freed that value under the borrow. The release now
+  waits until the borrow ends.
+
 ### Fixed
 
 - WebAssembly memory no longer grows with every branch switch or replaced
