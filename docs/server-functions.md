@@ -88,27 +88,89 @@ reply that did not come from a server function, `InvalidArguments`,
 travels, so `InvalidArguments` is visible in the `From` impl on the server, and
 a plain `ServerFnError` from the server always arrives as `Server`.
 
+## Headers, cookies and status
+
+`context()` gives a server function its request. It is an error outside a
+request, so `?` works in every server function:
+
+```rust
+use lumivy::server::{context, Cookie, ServerFnError};
+use lumivy::server_fn;
+use std::time::Duration;
+
+server_fn! {
+    pub async fn login(name: String, password: String) -> Result<(), ServerFnError> {
+        let ctx = context()?;
+        if password != "correct horse" {
+            ctx.set_status(401)?;
+            return Err("wrong password".into());
+        }
+        let session = format!("token-for-{name}"); // store a random token instead
+        ctx.set_cookie(Cookie::new("session", session).max_age(Duration::from_secs(86_400)))?;
+        Ok(())
+    }
+}
+
+fn main() {}
+```
+
+| Method | Purpose |
+| --- | --- |
+| `method()`, `uri()`, `path()`, `query()` | The request line |
+| `header(name)`, `headers()`, `cookie(name)` | Request headers and cookies |
+| `get::<T>()`, `insert(value)` | Values shared for this request, such as a pool or the user |
+| `set_status(code)`, `set_header`, `append_header` | The response head |
+| `set_cookie(Cookie)` | `Set-Cookie`. `Cookie::removal(name)` deletes one |
+| `redirect(location)` | Redirect a page (303). Not for server functions |
+
+`Cookie::new` is `HttpOnly`, `Secure`, `SameSite=Lax` and valid for the whole
+site. Change that with its builder methods.
+
+View code can read the request during SSR with `ServerContext::current()`. It
+is `None` in the browser, so pass what the browser also needs as
+[SSR data](wasm-and-hydration.md) or both sides render different HTML. A
+streamed page sends its head with the first HTML. Status, headers and cookies
+set later, inside a suspense boundary, return an error.
+
+To test a server function that uses the context, run it in one:
+
+```rust,ignore
+let ctx = ServerContext::new("POST", "/", [("cookie", "session=abc")]);
+let user = block_on(ctx.scope(current_user()));
+```
+
 ## Wiring the server
 
-Collect the routes in `ServerFns` and pass matching requests to
-`ServerFns::call(path, body)`. It returns `None` for unknown paths and
-otherwise a `Send` future with the JSON reply. Any HTTP stack works:
+Collect the routes in `ServerFns`. For a request below `/_lumivy/fn/`, create a
+`ServerContext` and pass it to `ServerFns::respond`. It returns a `Send` future
+with status, headers and body. Any HTTP stack works:
 
 ```rust,ignore
 let fns = ServerFns::new()
     .with(list_entries::route())
     .with(sign_guestbook::route());
 
-if method == "POST" && path.starts_with(lumivy::server::SERVER_FN_PREFIX) {
-    match fns.call(&path, body) {
-        Some(reply) => respond(200, "application/json", block_on(reply)),
-        None => respond(404, "text/plain", "unknown server function".into()),
-    }
+if path.starts_with(lumivy::server::SERVER_FN_PREFIX) {
+    let ctx = ServerContext::new(method, uri, headers);
+    ctx.insert(pool.clone());
+    let res = block_on(fns.respond(ctx, body));
+    respond(res.status, res.headers, res.body);
 }
 ```
 
-Bad arguments reply with `{"err":"invalid arguments"}`. Validate input in the
-body again: the browser checks are a convenience, not a guard.
+`respond` accepts only `POST` with `Content-Type: application/json`, which is
+what the browser side sends. Forms of other sites cannot send that type, so
+they cannot act with the visitor's cookies. Unknown functions reply with 404,
+unreadable arguments with 400.
+
+`ServerFns::call(path, body)` is the lower level: it only runs the function and
+returns the JSON, without a context or these checks.
+
+For pages, wrap the rendering in `ctx.run(|| ..)`, then send the head from
+`ctx.take_response()` with the first HTML.
+
+Validate input in the body again: the browser checks are a convenience, not a
+guard.
 
 ## Calling from the browser
 
