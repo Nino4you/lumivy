@@ -21,7 +21,8 @@ use super::{Cursor, Runtime, ScopeKey};
 pub(crate) struct HoldGuard<'a>(&'a Runtime);
 
 impl Drop for HoldGuard<'_> {
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn drop(&mut self) {
         let state = self.0.state.get() - STATE_HOLD_UNIT;
         self.0.state.set(state);
@@ -94,6 +95,7 @@ pub(crate) struct FirstRun<'a> {
 }
 
 impl<'a> FirstRun<'a> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn new(rt: &'a Runtime, key: CompKey) -> Self {
         let context = rt.save_context();
         // SAFETY: see the module docs; `key` was just created.
@@ -114,6 +116,7 @@ impl<'a> FirstRun<'a> {
 }
 
 impl Drop for FirstRun<'_> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn drop(&mut self) {
         if !self.done {
             self.rt.dispose_comp(self.key);

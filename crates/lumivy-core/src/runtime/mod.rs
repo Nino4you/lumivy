@@ -858,20 +858,24 @@ impl Runtime {
         drop(cb);
     }
 
-    /// Slot for a computed without a body. `None` if `owner` is disposed.
+    /// Slot for a computed without a body, and the owner of its signal. No
+    /// slot if `owner`, or else the current owner, is disposed.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(crate) fn alloc_computed(&self, owner: Option<ScopeKey>) -> Option<CompKey> {
+    pub(crate) fn alloc_computed(&self, owner: Option<ScopeKey>) -> (Option<CompKey>, ScopeKey) {
         let alloc =
             |owned, scope| self.alloc_comp_erased(None, null_mut(), None, true, owned, scope);
-        let Some(sc_key) = owner else {
-            return Some(alloc(false, NONE_KEY));
+        let Some(sc_key) = owner.or_else(|| self.resolve_owner_scope()) else {
+            return (Some(alloc(false, NONE_KEY)), NONE_KEY);
         };
         let (idx, gen) = unpack_key(sc_key);
         let mut scopes = self.scopes.borrow_mut();
-        let slot = scopes.get_mut(idx).filter(|s| s.gen == gen)?;
+        let Some(slot) = scopes.get_mut(idx).filter(|s| s.gen == gen) else {
+            return (None, NONE_KEY);
+        };
         let key = alloc(true, sc_key);
         slot.push_comp(key);
-        Some(key)
+        drop(scopes);
+        (Some(key), self.resolve_signal_owner(sc_key))
     }
 
     /// Give a computed its body and the signal it writes. Does nothing if it

@@ -66,8 +66,8 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
             f,
         );
         RT.with(|rt| {
-            let owner = explicit_owner.or_else(|| rt.resolve_owner_scope());
-            let Some(key) = rt.alloc_computed(owner) else {
+            let (key, signal_owner) = rt.alloc_computed(explicit_owner);
+            let Some(key) = key else {
                 // The owner is gone: a plain value.
                 return Self {
                     inner: signal_with_owner(untrack(f), Some(NONE_KEY)),
@@ -75,7 +75,6 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
             };
             let run = FirstRun::new(rt, key);
             let initial = f();
-            let signal_owner = owner.map_or(NONE_KEY, |sc| rt.resolve_signal_owner(sc));
             let inner = signal_with_owner(initial, Some(signal_owner));
             rt.set_computed_body(key, inner.header(), move || {
                 let _pin = EvalPin::new(inner);

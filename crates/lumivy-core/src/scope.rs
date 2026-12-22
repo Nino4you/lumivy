@@ -307,26 +307,36 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
     __hold_effects(f)
 }
 
+/// Nobody subscribes until this drops; see [`untrack`].
+struct Untracked(CompKey, CompKey);
+
+impl Untracked {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn new() -> Self {
+        RT.with(|rt| {
+            let prev = rt.current_comp.replace(NONE_KEY);
+            let prev_owner = rt.owner_comp.get();
+            if prev != NONE_KEY {
+                rt.owner_comp.set(prev);
+            }
+            Self(prev, prev_owner)
+        })
+    }
+}
+
+impl Drop for Untracked {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn drop(&mut self) {
+        let _ = RT.try_with(|rt| {
+            rt.current_comp.set(self.0);
+            rt.owner_comp.set(self.1);
+        });
+    }
+}
+
 /// Run `f` without subscribing any enclosing [`Effect`](crate::Effect) or
 /// [`Computed`](crate::Computed) to signals read inside `f`.
 pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
-    struct RestoreCurrent(CompKey, CompKey);
-    impl Drop for RestoreCurrent {
-        fn drop(&mut self) {
-            let _ = RT.try_with(|rt| {
-                rt.current_comp.set(self.0);
-                rt.owner_comp.set(self.1);
-            });
-        }
-    }
-    let (prev, prev_owner) = RT.with(|rt| {
-        let prev = rt.current_comp.replace(NONE_KEY);
-        let prev_owner = rt.owner_comp.get();
-        if prev != NONE_KEY {
-            rt.owner_comp.set(prev);
-        }
-        (prev, prev_owner)
-    });
-    let _guard = RestoreCurrent(prev, prev_owner);
+    let _guard = Untracked::new();
     f()
 }
