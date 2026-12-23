@@ -500,8 +500,8 @@ pub use lumivy_web::{
 #[cfg(all(target_arch = "wasm32", feature = "web-sys"))]
 pub use lumivy_web::{__hydrate_lazy as hydrate, __mount_lazy as mount, node_ref_element};
 pub use lumivy_web::{
-    fetch_text, read_ssr_data, rescan_handlers, rescan_islands, spawn_local, FetchResponse,
-    Handlers, Islands, Mount,
+    fetch_text, read_ssr_data, rescan_handlers, rescan_islands, set_interval, spawn_local,
+    FetchResponse, Handlers, Islands, Mount,
 };
 
 /// The island registry for a page rendered with [`island`]: register each
