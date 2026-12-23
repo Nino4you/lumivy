@@ -643,6 +643,115 @@ def doctor(page, binary, root):
     print("ok: lens doctor in check and in the page")
 
 
+INTERVAL_APP = """use lumivy::{effect, set_interval, show, signal, view, View};
+
+pub fn app() -> View {
+    let open = signal(true);
+    let ticks = signal(0);
+    let closing = signal(false);
+    let closed = signal(0);
+    let ms = signal(100);
+    let paced = signal(0);
+    effect(move || set_interval(ms.get(), move || paced.update(|n| *n += 1)));
+    view! {
+        <main>
+            <button id="toggle" on:click={move || open.update(|o| *o = !*o)}>"toggle"</button>
+            <output id="ticks">{ticks}</output>
+            {show(move || open.get(), move || {
+                set_interval(100, move || ticks.update(|n| *n += 1));
+                view! { <p id="panel">"open"</p> }
+            })}
+            <button id="close" on:click={move || closing.set(true)}>"close"</button>
+            <output id="closed">{closed}</output>
+            {show(move || closing.get(), move || {
+                let own = signal(1);
+                set_interval(100, move || {
+                    closing.set(false);
+                    closed.update(|n| *n += own.get());
+                });
+                view! { <p id="closing">"closing"</p> }
+            })}
+            <button id="slow" on:click={move || ms.set(500)}>"slow"</button>
+            <button id="never" on:click={move || ms.set(u32::MAX)}>"never"</button>
+            <output id="paced">{paced}</output>
+            <button id="orphan" on:click={move || set_interval(100, move || ticks.set(-1))}>"orphan"</button>
+        </main>
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    lumivy::mount_app("app", app).unwrap().forget();
+}
+"""
+INTERVAL_TEST = """#[test]
+fn renders_without_a_timer() {
+    let ui = lumivy::testing::mount(&%s::app());
+    assert!(ui.html().contains("<p>open</p>"));
+}
+"""
+
+
+def interval(browser, binary, root):
+    """`set_interval` runs once per live scope and stops with it."""
+    app = root / "Büro Apps" / "interval-app"
+    cli(binary, "new", app, "--lumivy-path", "crates/lumivy")
+    (app / "src/lib.rs").write_text(INTERVAL_APP, encoding="utf-8")
+    (app / "tests/app.rs").write_text(INTERVAL_TEST % "interval_app", encoding="utf-8")
+    cli(binary, "check", "--wasm", cwd=app)
+    dist = cli(binary, "build", cwd=app)["out_dir"]
+    # An own context, because the fake clock stays installed.
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        errors, messages = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("console", lambda m: messages.append(m.text))
+        page.clock.install(time=0)
+        with serve(dist) as url:
+            page.goto(url)
+            expect(page.locator("#panel")).to_be_visible()
+            page.clock.pause_at(60_000)
+            count = lambda name: int(page.locator(name).inner_text())
+
+            def ticks(name, ms):
+                before = count(name)
+                page.clock.run_for(ms)
+                return count(name) - before
+
+            assert ticks("#ticks", 1000) == 10
+            for _ in range(3):
+                page.locator("#toggle").click()
+                expect(page.locator("#panel")).to_have_count(0)
+                assert ticks("#ticks", 1000) == 0, "timer outlived its view"
+                page.locator("#toggle").click()
+                expect(page.locator("#panel")).to_be_visible()
+                assert ticks("#ticks", 1000) == 10, "not exactly one timer"
+            # A tick that removes its own view finishes, then never runs again.
+            page.locator("#close").click()
+            expect(page.locator("#closing")).to_be_visible()
+            assert ticks("#closed", 1000) == 1
+            expect(page.locator("#closing")).to_have_count(0)
+            # An effect replaces its timer when it runs again.
+            assert ticks("#paced", 1000) == 10
+            page.locator("#slow").click()
+            assert ticks("#paced", 1000) == 2
+            # Delays beyond the browser's 32-bit limit must not wrap to 0.
+            page.locator("#never").click()
+            assert ticks("#paced", 1000) == 0
+            # No scope, no timer: it could never be stopped.
+            assert not any("set_interval" in m for m in messages), messages
+            page.locator("#orphan").click()
+            assert ticks("#ticks", 1000) == 10
+            assert any("set_interval" in m for m in messages), messages
+            assert not errors, errors
+    finally:
+        context.close()
+    print("ok: set_interval stops with its scope")
+
+
 def lens_fullstack_build(out):
     """Fullstack islands built with the `lens` feature, as wasm-bindgen output."""
     manifest = "examples/fullstack-app/Cargo.toml"
@@ -1076,6 +1185,7 @@ def main():
         try:
             starter(page, binary, Path(tmp))
             doctor(page, binary, Path(tmp))
+            interval(browser, binary, Path(tmp))
             todo(page, cli(binary, "build", "--example", "todo-app")["out_dir"])
             fullstack_dist = cli(binary, "build", "--example", "fullstack-app", "--split")["out_dir"]
             hydrate(page, fullstack_dist)

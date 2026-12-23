@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `set_interval(ms, f)` runs a repeating browser timer that stops with the
+  view or effect run that started it. It does nothing during SSR. See
+  `lumivy guide timers`.
 - **Lens Doctor** (feature `lens`): finds reactivity mistakes and names the
   line and the fix. Seven rules, `LUM001` to `LUM007`: writes inside effects
   that run readers again (endless loops panic instead of hanging), effects that
