@@ -210,7 +210,37 @@ fn home(lang: Lang, ctx: &Ctx) -> Page {
         path: path.clone(),
         lang,
     };
-    let install = "cargo add lumivy";
+    let install = "cargo add lumivy@0.5.0";
+    let de = lang == Lang::De;
+    let vote = in_page(|| island("vote", &props, "vote-stage"));
+    let intro = render_to_string(&view! {
+        <div class="idea-text">
+            <h3>{if de { "Optimistische Updates" } else { "Optimistic updates" }}</h3>
+            <p>{if de {
+                "Stimme ab und beobachte den Zähler. Er steigt sofort. Simuliere dann einen Fehler. Nur die letzte Stimme wird zurückgenommen."
+            } else {
+                "Vote and watch the count change immediately. Then simulate a failed save. Only the last vote rolls back."
+            }}</p>
+            <a class="text-link" href={href("/docs/mutations/")}>{if de { "So funktioniert mutation" } else { "How mutation works" }}</a>
+        </div>
+    });
+    let links = render_to_string(&view! {
+        <div class="actions">
+            <a class="text-link" href={href("/docs/forms/#forms-without-wasm")}>{if de { "Formulare ohne WASM" } else { "Forms without WASM" }}</a>
+            <a class="text-link" href={href("/docs/axum/")}>{if de { "Axum einrichten" } else { "Set up Axum" }}</a>
+            <a class="text-link" href={href("/docs/syntax/#9-components")}>{if de { "Benannte Props" } else { "Named props" }}</a>
+            <a class="text-link" href={format!("{GITHUB_BLOB}/docs/lens.md#lens-doctor")}>"Lens Doctor"</a>
+            <a class="text-link" href={href("/docs/migration/")}>{if de { "Umstieg von 0.4" } else { "Upgrade from 0.4" }}</a>
+        </div>
+    });
+    let heading = if de {
+        "Neu in Lumivy 0.5.0"
+    } else {
+        "New in Lumivy 0.5.0"
+    };
+    let release = format!(
+        r#"<section class="section ideas" id="v050" aria-labelledby="release-title"><h2 class="section-title" id="release-title">{heading}</h2><article class="idea">{intro}{vote}</article>{links}</section>"#
+    );
     let hero_island = in_page(|| island("hero", &props, "hero-stage"));
     let tour_island = in_page(|| island("tour", &props, "tour-stage"));
     let kb = format!("{:.1} KB", ctx.assets.script_kb());
@@ -249,6 +279,7 @@ fn home(lang: Lang, ctx: &Ctx) -> Page {
 
     let top = render_to_string(&view! {
         <div class="hero-copy">
+            <a class="text-link" href="#v050">{heading}</a>
             <h1 class="hero-title">{t.hero_title}</h1>
             <p class="lead">{rich(t.hero_lead)}</p>
             <div class="actions">
@@ -311,7 +342,7 @@ fn home(lang: Lang, ctx: &Ctx) -> Page {
         title: t.title.to_string(),
         description: t.description.to_string(),
         body: format!(
-            "<main id=\"main\" class=\"home\"><section class=\"hero\">{top}{hero_island}</section>{rest}{start}</main>"
+            "<main id=\"main\" class=\"home\"><section class=\"hero\">{top}{hero_island}</section>{release}{rest}{start}</main>"
         ),
         alternates: vec![(Lang::En, "/".into()), (Lang::De, "/de/".into())],
         index: true,
