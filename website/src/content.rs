@@ -165,7 +165,7 @@ pub struct Text {
     pub nf_home: &'static str,
 }
 
-const STEP_NEW: &str = r#"cargo install lumivy-cli --locked
+const STEP_NEW: &str = r#"cargo install lumivy-cli --version 0.5.0 --locked
 lumivy new my-app
 cd my-app"#;
 
@@ -256,12 +256,12 @@ pub static EN: Text = Text {
     ],
 
     spec_title: "Measured in the repository",
-    spec_lead: "Release builds on Windows x86_64, from the performance budget in the docs. Every number has a benchmark or test you can run yourself.",
+    spec_lead: "The first three rows show median timings from five runs of Lumivy 0.5.0 on Windows x86_64. The remaining rows show reference measurements and the size of this build.",
     spec_head: ["Operation", "Measured", "Guaranteed by tests"],
     spec: [
-        SpecRow { metric: "Signal write that reaches one effect", value: "~6.1 ns", note: "Exactly one effect run per write" },
-        SpecRow { metric: "Write inside batch(), per set", value: "~2.9 ns", note: "One run per batch" },
-        SpecRow { metric: "Diamond dependency, per set", value: "~27.1 ns", note: "One effect run with both values" },
+        SpecRow { metric: "Signal write that reaches one effect", value: "~9.3 ns", note: "Exactly one effect run per write" },
+        SpecRow { metric: "Write inside batch(), per set", value: "~1.7 ns", note: "One run per batch" },
+        SpecRow { metric: "Diamond dependency, per set", value: "~47.7 ns", note: "One effect run with both values" },
         SpecRow { metric: "Server render of 100 dynamic nodes", value: "~2.3 µs", note: "1 heap allocation" },
         SpecRow { metric: "Router lookup that misses", value: "~10–36 ns", note: "0 heap allocations" },
         SpecRow { metric: "Create 1,000 keyed rows in Chromium", value: "5.0 ms", note: "Median of 3 runs" },
@@ -354,12 +354,12 @@ pub static DE: Text = Text {
     ],
 
     spec_title: "Gemessen im Repository",
-    spec_lead: "Release-Builds unter Windows x86_64, aus dem Performance-Budget der Doku. Zu jeder Zahl gibt es einen Benchmark oder Test, den du selbst laufen lassen kannst.",
+    spec_lead: "Die ersten drei Zeilen zeigen den Median aus fünf Messläufen mit Lumivy 0.5.0 unter Windows x86_64. Darunter stehen Referenzwerte und die Größe dieses Builds.",
     spec_head: ["Vorgang", "Gemessen", "Durch Tests garantiert"],
     spec: [
-        SpecRow { metric: "Signal-Schreiben, das einen Effekt erreicht", value: "~6,1 ns", note: "Genau ein Effektlauf pro Schreiben" },
-        SpecRow { metric: "Schreiben in batch(), pro Set", value: "~2,9 ns", note: "Ein Lauf pro Batch" },
-        SpecRow { metric: "Rauten-Abhängigkeit, pro Set", value: "~27,1 ns", note: "Ein Effektlauf mit beiden Werten" },
+        SpecRow { metric: "Signal-Schreiben, das einen Effekt erreicht", value: "~9,3 ns", note: "Genau ein Effektlauf pro Schreiben" },
+        SpecRow { metric: "Schreiben in batch(), pro Set", value: "~1,7 ns", note: "Ein Lauf pro Batch" },
+        SpecRow { metric: "Rauten-Abhängigkeit, pro Set", value: "~47,7 ns", note: "Ein Effektlauf mit beiden Werten" },
         SpecRow { metric: "Server-Rendering von 100 dynamischen Knoten", value: "~2,3 µs", note: "1 Heap-Allokation" },
         SpecRow { metric: "Router-Suche ohne Treffer", value: "~10–36 ns", note: "0 Heap-Allokationen" },
         SpecRow { metric: "1.000 Zeilen mit Schlüssel anlegen (Chromium)", value: "5,0 ms", note: "Median aus 3 Läufen" },
