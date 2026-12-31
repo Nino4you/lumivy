@@ -1191,7 +1191,10 @@ impl Runtime {
                     slot.drop_fn = None;
                     slot.out = null();
                     slot.run_scope = NONE_KEY;
-                    slot.flags &= !(FLAG_RUNNING | FLAG_MISSED | FLAG_DISPOSED | FLAG_STALE
+                    slot.flags &= !(FLAG_RUNNING
+                        | FLAG_MISSED
+                        | FLAG_DISPOSED
+                        | FLAG_STALE
                         | FLAG_IN_EFFECT_QUEUE);
                     if first_run {
                         let mut gen = slot.gen.wrapping_add(1);
