@@ -73,6 +73,7 @@ pub fn app() -> App {
 pub fn render(name: &str, props: &Props) -> Option<View> {
     Some(match name {
         "chrome" => chrome::chrome(props),
+        "vote" => vote(props.lang),
         "hero" => hero::hero(props),
         "tour" => tour::tour(props),
         "bench" => bench::bench(),
@@ -81,4 +82,69 @@ pub fn render(name: &str, props: &Props) -> Option<View> {
         "wave" => demos::wave::demo(),
         _ => return None,
     })
+}
+
+/// Simulate the server response locally on the static site.
+async fn save_vote(accept: bool) -> Result<(), ()> {
+    use std::{cell::Cell, future::poll_fn, rc::Rc, task::Poll};
+    let ready = Rc::new(Cell::new(false));
+    let mut started = false;
+    poll_fn(move |cx| {
+        if ready.get() {
+            return Poll::Ready(());
+        }
+        if !started {
+            started = true;
+            let ready = ready.clone();
+            let wake = cx.waker().clone();
+            crate::platform::after_ms(900, move || {
+                ready.set(true);
+                wake.wake();
+            });
+        }
+        Poll::Pending
+    })
+    .await;
+    accept.then_some(()).ok_or(())
+}
+
+fn vote(lang: Lang) -> View {
+    use lumivy::{mutation, optimistic, view};
+    let de = lang == Lang::De;
+    let votes = signal(12u32);
+    let shown = optimistic(votes);
+    let save = mutation(save_vote)
+        .optimistic(shown, |count, _| *count += 1)
+        .on_success(move |_, _| votes.update(|count| *count += 1));
+    let button = |accept, label: &'static str| {
+        view! {
+            <button type="button" class={if accept { "btn" } else { "btn quiet" }}
+                disabled={move || save.pending()} on:click={move || save.run(accept)}>{label}</button>
+        }
+    };
+    let yes = button(true, if de { "Abstimmen" } else { "Vote" });
+    let no = button(
+        false,
+        if de {
+            "Fehler simulieren"
+        } else {
+            "Simulate failure"
+        },
+    );
+    view! {
+        <div class="bench-stage">
+            <h3>{if de { "Stimmen" } else { "Votes" }}" · "{move || shown.get().to_string()}</h3>
+            <div class="actions">{yes}{no}</div>
+            <p class="demo-status" role="status">{move || match (save.pending(), save.error(), save.value(), de) {
+                (true, _, _, true) => "Stimme wird gespeichert …",
+                (true, _, _, false) => "Saving vote…",
+                (_, Some(_), _, true) => "Speichern fehlgeschlagen. Die letzte Stimme wurde zurückgenommen.",
+                (_, Some(_), _, false) => "Save failed. The last vote was rolled back.",
+                (_, _, Some(_), true) => "Stimme gespeichert.",
+                (_, _, Some(_), false) => "Vote saved.",
+                (_, _, _, true) => "Lokale Demo mit simulierter Serverantwort.",
+                _ => "Local demo with a simulated server response.",
+            }}</p>
+        </div>
+    }
 }
