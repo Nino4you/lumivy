@@ -70,6 +70,11 @@ pub(crate) fn ensure_panic_hook() {
     });
 }
 
+#[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+crate::__local_storage! {
+    static INTERRUPTED_DROPS: Cell<Vec<usize>> = const { Cell::new(Vec::new()) };
+}
+
 unsafe fn call_closure<F: FnMut()>(ptr: *mut ()) {
     (&mut *(ptr as *mut F))()
 }
@@ -1167,61 +1172,35 @@ impl Runtime {
         self.run_stamp.set(0);
         self.cursor.set(Cursor::new(0, 0));
         self.turn_depth.set(0);
-        let comps = self.comps.get();
-        // SAFETY: single-threaded runtime; the arena does not move here.
-        let len = unsafe { (&*comps).len() };
-        for idx in 0..len {
-            // SAFETY: index below the arena length; single-threaded runtime.
-            let (flags, call_none) = unsafe {
-                let slot = (&*comps).get_unchecked(idx);
-                (slot.flags, slot.call.is_none())
-            };
+        // SAFETY: the single-threaded scheduler is suspended. No callbacks
+        // run while the arenas are borrowed.
+        let (comps, queue) = unsafe { (&mut *self.comps.get(), &*self.effect_queue.get()) };
+        let mut interrupted = INTERRUPTED_DROPS.with(Cell::take);
+        let previous = interrupted.len();
+        for (idx, slot) in comps.as_mut_slice().iter_mut().enumerate() {
+            let flags = slot.flags;
             let disposed = flags & FLAG_DISPOSED != 0;
             let first_run = !disposed
-                && call_none
+                && slot.call.is_none()
                 && flags & (FLAG_IS_COMPUTED | FLAG_RUNNING) == (FLAG_IS_COMPUTED | FLAG_RUNNING);
+            slot.flags &= !(FLAG_RUNNING | FLAG_MISSED | FLAG_DISPOSED);
             if disposed || first_run {
-                self.drop_all_sources(idx);
-                // SAFETY: see `links.rs`; leave the closure allocation leaked
-                // because dropping user code inside the panic hook may trap.
-                unsafe {
-                    let slot = (&mut *comps).get_unchecked_mut(idx);
-                    slot.call = None;
-                    slot.data = null_mut();
-                    slot.drop_fn = None;
-                    slot.out = null();
-                    slot.run_scope = NONE_KEY;
-                    slot.flags &= !(FLAG_RUNNING
-                        | FLAG_MISSED
-                        | FLAG_DISPOSED
-                        | FLAG_STALE
-                        | FLAG_IN_EFFECT_QUEUE);
-                    if first_run {
-                        let mut gen = slot.gen.wrapping_add(1);
-                        if gen == 0 {
-                            gen = 1;
-                        }
-                        slot.gen = gen;
-                    }
+                // Invalidate before returning to JS. Destructors can run user
+                // code, so release these slots only after the trap.
+                if first_run {
+                    slot.gen = slot.gen.wrapping_add(1).max(1);
                 }
-                // SAFETY: no other reference into the list lives here.
-                unsafe { (*self.free_comps.get()).push(idx as u32) };
-            } else {
-                // SAFETY: index below the arena length; single-threaded runtime.
-                let queued = unsafe { (&*self.effect_queue.get()).contains(idx as u32) };
-                let clear = FLAG_RUNNING
-                    | FLAG_MISSED
-                    | FLAG_DISPOSED
-                    | if queued {
-                        0
-                    } else {
-                        FLAG_STALE | FLAG_IN_EFFECT_QUEUE
-                    };
-                unsafe {
-                    (&mut *comps).get_unchecked_mut(idx).flags &= !clear;
-                }
+                slot.call = None;
+                slot.flags &= !(FLAG_STALE | FLAG_IN_EFFECT_QUEUE);
+                interrupted.push(idx);
+            } else if flags & FLAG_IN_EFFECT_QUEUE == 0 || !queue.contains(idx as u32) {
+                slot.flags &= !(FLAG_STALE | FLAG_IN_EFFECT_QUEUE);
             }
         }
+        for &idx in &interrupted[previous..] {
+            self.drop_all_sources(idx);
+        }
+        INTERRUPTED_DROPS.with(|pending| pending.set(interrupted));
         #[cfg(feature = "lens")]
         crate::lens::watch::reset_after_panic();
     }
