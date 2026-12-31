@@ -3,7 +3,7 @@ use super::delegated::{self, DirectHandler};
 use super::hooks;
 use super::WebDom;
 use crate::backend::DomBackend;
-use lumivy_core::{Effect, Scope};
+use lumivy_core::{Effect, Scope, Signal};
 use lumivy_view::{is_aria_bool_attr, AttrValue, Element};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,9 +15,22 @@ fn bind_bool_attr(
     scope: Scope,
     guard_first: bool,
     read: impl Fn() -> bool + 'static,
+    sync: Option<Signal<bool>>,
 ) {
     let el2 = el.clone();
     if tag == "dialog" && name == "open" {
+        if let Some(sig) = sync {
+            delegated::add_direct(
+                scope,
+                el.id(),
+                "close",
+                DirectHandler::Plain(Rc::new(move || {
+                    if sig.get_untracked() {
+                        sig.set(false);
+                    }
+                })),
+            );
+        }
         let _ = Effect::new_in(scope, move || {
             bridge::set_dialog_open(el2.id(), read());
         });
@@ -176,13 +189,27 @@ pub(super) fn wire_rich_bindings_impl(
         match value {
             AttrValue::BoundBool(sig) => {
                 let sig = *sig;
-                bind_bool_attr(el, &e.tag, name, scope, !set_static_attrs, move || {
-                    sig.get()
-                });
+                bind_bool_attr(
+                    el,
+                    &e.tag,
+                    name,
+                    scope,
+                    !set_static_attrs,
+                    move || sig.get(),
+                    Some(sig),
+                );
             }
             AttrValue::DynamicBool(f) => {
                 let f = f.clone();
-                bind_bool_attr(el, &e.tag, name, scope, !set_static_attrs, move || f());
+                bind_bool_attr(
+                    el,
+                    &e.tag,
+                    name,
+                    scope,
+                    !set_static_attrs,
+                    move || f(),
+                    None,
+                );
             }
             AttrValue::Bound(sig) => {
                 let sig = *sig;

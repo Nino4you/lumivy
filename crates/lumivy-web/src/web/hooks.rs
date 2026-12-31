@@ -147,6 +147,11 @@ pub fn enable_direct_events() {
 }
 
 #[inline]
+pub(crate) fn enable_direct_dispatch() {
+    DIRECT_DISPATCH.with(|c| c.set(Some(dispatch_direct_impl)));
+}
+
+#[inline]
 pub fn enable_current_event() {
     CURRENT_EV_WRAP.with(|c| c.set(Some(run_with_current_event)));
 }
