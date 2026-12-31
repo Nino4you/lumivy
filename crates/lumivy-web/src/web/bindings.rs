@@ -20,12 +20,13 @@ fn bind_bool_attr(
     let el2 = el.clone();
     if tag == "dialog" && name == "open" {
         if let Some(sig) = sync {
+            let id = el.id();
             delegated::add_direct(
                 scope,
                 el.id(),
                 "close",
                 DirectHandler::Plain(Rc::new(move || {
-                    if sig.get_untracked() {
+                    if !bridge::has_attr(id, "open") && sig.get_untracked() {
                         sig.set(false);
                     }
                 })),
