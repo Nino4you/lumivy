@@ -479,7 +479,10 @@ fn nested_dyn_view_replaces_inner_nodes_when_outer_switches() {
         if out.get() {
             view! { <i>"out"</i> }
         } else {
-            dyn_view(move || view! { <b>{move || format!("a{}", k.get())}</b> })
+            dyn_view(move || {
+                let n = k.get();
+                view! { <b>{format!("a{n}")}</b> }
+            })
         }
     });
     let (dom, root) = MockDom::new();
