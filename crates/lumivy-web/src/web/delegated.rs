@@ -186,7 +186,7 @@ fn install_dispatcher() {
                 hooks::call_direct_dispatch(id);
             }
         });
-    }) as Box<dyn FnMut(u32, u32)>);
+    }) as Box<dyn Fn(u32, u32)>);
     bridge::init_dispatcher(cb.as_ref());
     cb.forget();
 }
