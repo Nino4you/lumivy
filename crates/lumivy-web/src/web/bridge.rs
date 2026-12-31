@@ -36,29 +36,23 @@ function syncVal(e, a, b) {
     }
 }
 
-function applyPendingDialog(e) {
-    if (!e || e.tagName !== 'DIALOG' || e.__lumivyDialogOpen === undefined || !e.isConnected) return;
-    const want = e.__lumivyDialogOpen;
-    delete e.__lumivyDialogOpen;
-    if (want) { if (!e.open) e.showModal(); }
-    else if (e.open) e.close();
+const pendingDialogs = new Set();
+function flushDialogs() {
+    if (!pendingDialogs.size) return;
+    for (const e of pendingDialogs) {
+        if (!e.isConnected) continue;
+        pendingDialogs.delete(e);
+        if (!e.open) e.showModal();
+    }
 }
-
-function flushDialogs(root) {
-    if (!root || root.nodeType !== 1) return;
-    if (root.tagName === 'DIALOG') applyPendingDialog(root);
-    const list = root.querySelectorAll('dialog');
-    for (let i = 0; i < list.length; i++) applyPendingDialog(list[i]);
-}
-
 function setDialog(e, b) {
     if (!e || e.tagName !== 'DIALOG') return;
     if (b) {
-        if (!e.isConnected) { e.__lumivyDialogOpen = 1; return; }
-        delete e.__lumivyDialogOpen;
+        if (!e.isConnected) { pendingDialogs.add(e); return; }
+        pendingDialogs.delete(e);
         if (!e.open) e.showModal();
     } else {
-        delete e.__lumivyDialogOpen;
+        pendingDialogs.delete(e);
         if (e.open) e.close();
     }
 }
@@ -153,18 +147,20 @@ export function lumivy_flush(ops, strsBytes, anchorId, refId) {
     const anchor = anchorId ? NODES[anchorId] : null;
     const frag = anchor ? document.createDocumentFragment() : null;
     if (ops.length) run_ops(ops, strsBytes, frag);
-    const roots = frag ? Array.from(frag.childNodes) : [];
     if (anchor && frag) {
         if (refId === 0xFFFFFFFF) anchor.appendChild(frag);
         else if (anchor.parentNode) anchor.parentNode.insertBefore(frag, (refId ? NODES[refId] : null) || anchor);
-        for (let i = 0; i < roots.length; i++) flushDialogs(roots[i]);
+        flushDialogs();
     }
 }
 
 export function lumivy_slice_op(op, ids) {
     const n = ids.length;
     if (op === 0) {
-        for (let i = 0; i < n; i++) NODES[ids[i]] = null;
+        for (let i = 0; i < n; i++) {
+            if (pendingDialogs.size) pendingDialogs.delete(NODES[ids[i]]);
+            NODES[ids[i]] = null;
+        }
     } else {
         for (let i = 0; i < n; i++) {
             const node = NODES[ids[i]];
@@ -183,21 +179,21 @@ export function lumivy_op(op, a, b, c) {
             if (p.firstChild === first && anc.nextSibling === null) {
                 p.textContent = '';
                 p.appendChild(anc);
-                flushDialogs(anc);
+                flushDialogs();
                 return 1;
             }
             return 0;
         }
         case 3: { const n = NODES[a]; if (n && n.parentNode) n.parentNode.removeChild(n); return 0; }
-        case 4: { const p = NODES[a], ch = NODES[b]; if (p && ch) { p.appendChild(ch); flushDialogs(ch); } return 0; }
+        case 4: { const p = NODES[a], ch = NODES[b]; if (p && ch) { p.appendChild(ch); flushDialogs(); } return 0; }
         case 5: {
             const anc = NODES[a], p = anc && anc.parentNode, n = NODES[b];
-            if (p && n) { p.insertBefore(n, (c ? NODES[c] : null) || anc); flushDialogs(n); }
+            if (p && n) { p.insertBefore(n, (c ? NODES[c] : null) || anc); flushDialogs(); }
             return 0;
         }
         case 6: {
             const p = NODES[a], n = NODES[b];
-            if (p && n) { p.insertBefore(n, c ? NODES[c] : null); flushDialogs(n); }
+            if (p && n) { p.insertBefore(n, c ? NODES[c] : null); flushDialogs(); }
             return 0;
         }
         case 7: { const e = NODES[a]; return (e && e.namespaceURI === SVG && e.tagName.toLowerCase() !== 'foreignobject') ? 1 : 0; }
