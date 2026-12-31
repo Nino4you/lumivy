@@ -31,9 +31,9 @@ split = ["lumivy-web/split"]
 lens = ["lumivy-core/lens", "lumivy-view/lens", "lumivy-web/lens"]
 
 [dependencies]
-lumivy-core = { path = "../lumivy-core", version = "0.4.0" }
-lumivy-view = { path = "../lumivy-view", version = "0.4.0" }
-lumivy-router = { path = "../lumivy-router", version = "0.4.0" }
-lumivy-web = { path = "../lumivy-web", version = "0.4.0", default-features = false }
-lumivy-i18n = { path = "../lumivy-i18n", version = "0.4.0" }
-lumivy-a11y = { path = "../lumivy-a11y", version = "0.4.0", optional = true }
+lumivy-core = { path = "../lumivy-core", version = "0.5.0" }
+lumivy-view = { path = "../lumivy-view", version = "0.5.0" }
+lumivy-router = { path = "../lumivy-router", version = "0.5.0" }
+lumivy-web = { path = "../lumivy-web", version = "0.5.0", default-features = false }
+lumivy-i18n = { path = "../lumivy-i18n", version = "0.5.0" }
+lumivy-a11y = { path = "../lumivy-a11y", version = "0.5.0", optional = true }
