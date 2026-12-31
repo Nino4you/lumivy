@@ -1,8 +1,8 @@
 # Roadmap
 
-## Done on main (after 0.4.0)
+## Completed (0.5.0, 31 December 2026)
 
-- **Branch-owned signals are freed**: replaced `dyn_view` / `show` branches and removed list rows release their signals, and stale handles are checked instead of reading freed memory (issue #29). Behavior change, see the [migration guide](migration.md#04-to-the-next-release).
+- **Branch-owned signals are freed**: replaced `dyn_view` / `show` branches and removed list rows release their signals, and stale handles are checked instead of reading freed memory (issue #29). Behavior change, see the [migration guide](migration.md#04-to-05).
 - **Server and memory safety fixes**: JSON nesting is limited to 128 levels, so a small hostile request can no longer abort a server, and a computed that disposes its own scope no longer frees a borrowed value.
 - **Reactive core fixes**: parent effects run before the effects they own, form fields leave the form with their branch, a panicking cleanup no longer skips the rest, `provide_context` works inside effects, and plain reads in list rows no longer subscribe the whole list.
 - **SSR and hydration fixes**: portals no longer force the nodes around them to be rebuilt, `<script>` / `<style>` text and leading line breaks in `<pre>` survive SSR, islands registered late still hydrate, and streams support a CSP nonce.
@@ -103,7 +103,8 @@ Pulled forward from the resumability review and the 0.5/1.1 ideas. Experimental 
 Dates are targets, not promises. Each milestone needs the one before it. Releases happen only after the maintainer's go-ahead. Dates are adjusted when a milestone grows; the maintainer can move them.
 
 - **0.4 "Lens, dev and fast pages"** (released on 17 December 2026): template hot reload, code splitting (bundle budgets, `#[lazy]`, the splitter in `lumivy build --split` and lazy routes), islands, resumability (experimental: lazy islands with event replay and serialized signal state resumed from `data-state`, plus handler regions loading their own code and explicit state from chunks), a release workflow that publishes the crates in a fixed order (`lumivy-template` before `lumivy-macros`) after a manual approval, Miri for `lumivy-core` and `cargo-semver-checks` as an informational CI job, community files (code of conduct, security policy, issue and PR templates), and the [further additions](#more-in-040).
-- **0.5 "Ready to freeze"** (target end of April 2027): named component props with defaults and optional props (done on main: `#[component]`, positional props warn), an optional axum adapter crate (SSR with streaming, server functions, static files; done on main), head and meta tags from views (done on main), an `unsafe` audit with `// SAFETY:` comments, Miri across all crates and fuzzing for the `Transfer` JSON, the router and the stream parser, Before 1.0 items 5 and 6, removal of `error_boundary_reactive` and the `Router::current` field, `missing_docs` in every crate.
+- **0.5** (released on 31 December 2026) shipped named props, the axum adapter, head tags, optimistic mutations, server forms and Lens Doctor. See the [0.5.0 release notes](https://github.com/Nino4you/lumivy/releases/tag/v0.5.0).
+  Remaining work includes broader Miri and fuzz coverage, the outstanding API review, removal of deprecated APIs and documentation coverage.
 - **0.6 "Prove it"** (target end of June 2027): an entry in the js-framework-benchmark and a comparison page against Leptos, Dioxus, Sycamore, Solid and Svelte, reproducible bundle size and SSR throughput numbers on Linux CI, RealWorld (Conduit) and Hacker News reference apps, the website as a book with "coming from Leptos, Dioxus or React" pages, then a public launch.
 - **1.0 release candidate** (target end of August 2027): Before 1.0 item 7, `cargo-semver-checks` blocking, six weeks of fixes only.
 - **1.0** (target end of October 2027): no API changes from the last release candidate, migration guide from 0.3, stated MSRV policy.
