@@ -301,6 +301,8 @@ pub fn __turn<R>(f: impl FnOnce() -> R) -> R {
             crate::lens::watch::turn_end();
         }
     }
+    #[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+    crate::runtime::ensure_panic_hook();
     RT.with(|rt| rt.turn_depth.set(rt.turn_depth.get() + 1));
     let _guard = TurnGuard;
     #[cfg(feature = "lens")]

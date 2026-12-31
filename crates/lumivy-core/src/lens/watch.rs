@@ -89,6 +89,23 @@ fn watch<R>(f: impl FnOnce(&mut Watch) -> R) -> R {
     WATCH.with(|w| f(&mut w.borrow_mut()))
 }
 
+/// Forget an update that a wasm panic abandoned before its guards ran.
+#[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+pub(crate) fn reset_after_panic() {
+    let _ = WATCH.try_with(|w| {
+        if let Ok(mut w) = w.try_borrow_mut() {
+            w.frames.clear();
+            w.update = 0;
+            w.turns = 0;
+            w.ran.clear();
+            w.writes.clear();
+            w.turn_updates.clear();
+            w.turn_runs.clear();
+            w.resolving = None;
+        }
+    });
+}
+
 /// Restores a cell when dropped.
 pub(crate) struct Reset<T: Copy + 'static>(&'static std::thread::LocalKey<Cell<T>>, T);
 

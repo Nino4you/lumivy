@@ -129,6 +129,8 @@ impl Runtime {
     /// Queue effects instead of running them until the guard drops.
     #[inline]
     pub(crate) fn hold(&self) -> HoldGuard<'_> {
+        #[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+        super::ensure_panic_hook();
         self.state.set(self.state.get() + STATE_HOLD_UNIT);
         HoldGuard(self)
     }
@@ -442,6 +444,10 @@ impl Runtime {
         debug_assert_eq!(self.state.get(), 0);
         self.state.set(STATE_FLUSHING);
         let _flushing = Flushing(self);
+        #[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+        for idx in super::INTERRUPTED_DROPS.with(std::cell::Cell::take) {
+            self.finish_disposed_running_impl(idx);
+        }
         #[cfg(feature = "lens")]
         crate::lens::watch::update_start();
         let _context = self.save_context();
