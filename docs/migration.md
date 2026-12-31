@@ -4,7 +4,7 @@ Each section lists what you have to change when you upgrade. Releases not
 listed need no changes. See [API stability](stability.md) for what may still
 change before 1.0, and the [changelog](../CHANGELOG.md) for everything new.
 
-## 0.4 to the next release
+## 0.4 to 0.5
 
 ### Signals end with their branch
 
