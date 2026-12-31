@@ -16,7 +16,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "lumivy"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
  "lumivy-i18n",
@@ -27,18 +27,18 @@ dependencies = [
 
 [[package]]
 name = "lumivy-core"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "lumivy-i18n"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
 ]
 
 [[package]]
 name = "lumivy-lazy-report"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy",
  "wasm-bindgen",
@@ -46,14 +46,14 @@ dependencies = [
 
 [[package]]
 name = "lumivy-macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-template",
 ]
 
 [[package]]
 name = "lumivy-router"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
  "lumivy-view",
@@ -62,11 +62,11 @@ dependencies = [
 
 [[package]]
 name = "lumivy-template"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "lumivy-view"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
  "lumivy-macros",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "lumivy-web"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
  "lumivy-view",

@@ -218,7 +218,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "lumivy"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-a11y",
  "lumivy-core",
@@ -230,11 +230,11 @@ dependencies = [
 
 [[package]]
 name = "lumivy-a11y"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "lumivy-axum"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "http-body",
@@ -247,18 +247,18 @@ dependencies = [
 
 [[package]]
 name = "lumivy-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-template",
 ]
 
 [[package]]
 name = "lumivy-core"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "lumivy-demo"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy",
  "wasm-bindgen",
@@ -266,21 +266,21 @@ dependencies = [
 
 [[package]]
 name = "lumivy-i18n"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
 ]
 
 [[package]]
 name = "lumivy-macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-template",
 ]
 
 [[package]]
 name = "lumivy-router"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
  "lumivy-view",
@@ -289,11 +289,11 @@ dependencies = [
 
 [[package]]
 name = "lumivy-template"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "lumivy-view"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
  "lumivy-macros",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "lumivy-web"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lumivy-core",
  "lumivy-router",
