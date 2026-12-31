@@ -8,7 +8,7 @@ it, so any other HTTP stack works too.
 ```toml
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 axum = "0.8"
-lumivy-axum = "0.4"
+lumivy-axum = "0.5"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 ```
 
