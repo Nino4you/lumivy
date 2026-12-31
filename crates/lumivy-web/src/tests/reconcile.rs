@@ -470,3 +470,26 @@ fn mock_dom_updates_aria_booleans_and_reactive_option_attrs() {
 
     scope.dispose();
 }
+
+#[test]
+fn nested_dyn_view_replaces_inner_nodes_when_outer_switches() {
+    let out = signal(false);
+    let k = signal(0i32);
+    let v = dyn_view(move || {
+        if out.get() {
+            view! { <i>"out"</i> }
+        } else {
+            dyn_view(move || view! { <b>{move || format!("a{}", k.get())}</b> })
+        }
+    });
+    let (dom, root) = MockDom::new();
+    let scope = Scope::new();
+    let mounted = scope.run(|| dom.build_view(&v, scope));
+    dom.append_to_root(&root, mounted);
+    assert_eq!(dom.render_native(&root), "<b>a0</b>");
+    k.set(1);
+    assert_eq!(dom.render_native(&root), "<b>a1</b>");
+    out.set(true);
+    assert_eq!(dom.render_native(&root), "<i>out</i>");
+    scope.dispose();
+}

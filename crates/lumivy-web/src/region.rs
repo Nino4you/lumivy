@@ -69,6 +69,9 @@ pub(crate) fn watch_show<B: DomBackend>(
 ) {
     let (backend, sv) = (backend.clone(), sv.clone());
     let (region, anchor) = (region.clone(), anchor.clone());
+    let cleanup_backend = backend.clone();
+    let cleanup_region = region.clone();
+    owner.on_cleanup(move || take_region(&cleanup_backend, &cleanup_region));
     let svg = backend.svg_ns();
     let _ = Effect::new_in(owner, move || {
         let next = sv.eval_cond_tracked();
@@ -93,6 +96,9 @@ pub(crate) fn watch_dynamic<B: DomBackend>(
 ) {
     let (backend, dv) = (backend.clone(), dv.clone());
     let (region, anchor) = (region.clone(), anchor.clone());
+    let cleanup_backend = backend.clone();
+    let cleanup_region = region.clone();
+    owner.on_cleanup(move || take_region(&cleanup_backend, &cleanup_region));
     let svg = backend.svg_ns();
     let _ = Effect::new_in(owner, move || {
         let _ns = NsGuard::enter(&backend, svg);
