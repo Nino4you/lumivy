@@ -60,6 +60,15 @@ Skip duplicate initial client fetches after SSR by serializing preloaded payload
   - `<dialog>` with `BoundBool` `"open"` syncs via `showModal()` / `close()`.
   - `<a data-lumivy-link>` (from `lumivy::router::link` / `nav_link`) automatically calls `prevent_default()` on click.
 
+## Panics on WASM
+
+`wasm32` builds use `panic = "abort"`, so a panic traps without running
+destructors. lumivy chains a panic hook that resets the scheduler before
+the trap: after the caller catches the error, unrelated effects and later
+writes keep working. A panic inside a signal borrow (`Signal::update` /
+`Signal::with`) or a cleanup can still leave that guard stuck; treat such
+panics as fatal and reload the page.
+
 ## Rust CLI (`lumivy-cli`) & Dev-Server
 
 Requires `wasm32-unknown-unknown` target and `wasm-bindgen-cli`:

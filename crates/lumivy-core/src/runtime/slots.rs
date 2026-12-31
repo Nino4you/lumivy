@@ -52,6 +52,8 @@ pub(crate) fn unpack_key(key: u64) -> (usize, u32) {
 #[cold]
 #[inline(never)]
 pub(crate) fn trap_wasm() -> ! {
+    #[cfg(not(panic = "unwind"))]
+    let _ = super::RT.try_with(|rt| rt.reset_after_panic());
     core::arch::wasm32::unreachable()
 }
 
@@ -193,6 +195,13 @@ impl CursorQueue {
             std::ptr::copy(items.add(at), items.add(at + 1), last - at);
             *items.add(at) = idx;
         }
+    }
+
+    #[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+    pub(crate) fn contains(&self, idx: u32) -> bool {
+        self.items
+            .get(self.head..)
+            .is_some_and(|rest| rest.contains(&idx))
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]

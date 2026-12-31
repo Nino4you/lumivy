@@ -129,6 +129,8 @@ impl Runtime {
     /// Queue effects instead of running them until the guard drops.
     #[inline]
     pub(crate) fn hold(&self) -> HoldGuard<'_> {
+        #[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+        super::ensure_panic_hook();
         self.state.set(self.state.get() + STATE_HOLD_UNIT);
         HoldGuard(self)
     }

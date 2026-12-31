@@ -47,6 +47,29 @@ pub(crate) fn enable_comp_disposed_hook() {
     COMP_DISPOSED_HOOK.with(|c| c.set(Some(Runtime::finish_disposed_running_impl)));
 }
 
+// On wasm, panics abort without running destructors. Before trapping, repair
+// the runtime fields a panic unwound past, so later writes flush again.
+#[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+crate::__local_storage! {
+    static PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+#[cold]
+#[inline(never)]
+pub(crate) fn ensure_panic_hook() {
+    PANIC_HOOK.with(|installed| {
+        if installed.replace(true) {
+            return;
+        }
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = RT.try_with(|rt| rt.reset_after_panic());
+            prev(info);
+        }));
+    });
+}
+
 unsafe fn call_closure<F: FnMut()>(ptr: *mut ()) {
     (&mut *(ptr as *mut F))()
 }
@@ -418,6 +441,8 @@ impl Runtime {
         drop_fn: unsafe fn(*mut SignalHeader),
         owner: Option<ScopeKey>,
     ) -> (*mut SignalHeader, u32) {
+        #[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+        ensure_panic_hook();
         let (pool, reused) = {
             let mut pools = self.signal_pools.borrow_mut();
             let mut i = 0;
@@ -928,6 +953,8 @@ impl Runtime {
         scope_owned: bool,
         owner_scope: ScopeKey,
     ) -> CompKey {
+        #[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+        ensure_panic_hook();
         let flags = (if is_computed { FLAG_IS_COMPUTED } else { 0 })
             | (if scope_owned { FLAG_SCOPE_OWNED } else { 0 });
         let seq = self.next_comp_seq.get();
@@ -1125,6 +1152,75 @@ impl Runtime {
             // SAFETY: `data` is the closure `drop_fn` was made for, dropped only here.
             unsafe { drop_fn(data) };
         }
+    }
+
+    /// What the unwinding guards would have repaired, before wasm traps.
+    #[cfg(all(target_arch = "wasm32", not(panic = "unwind")))]
+    #[cold]
+    #[inline(never)]
+    fn reset_after_panic(&self) {
+        self.state.set(0);
+        self.current_comp.set(NONE_KEY);
+        self.owner_comp.set(NONE_KEY);
+        self.current_scope.set(NONE_KEY);
+        self.ssr_scope.set(NONE_KEY);
+        self.run_stamp.set(0);
+        self.cursor.set(Cursor::new(0, 0));
+        self.turn_depth.set(0);
+        let comps = self.comps.get();
+        // SAFETY: single-threaded runtime; the arena does not move here.
+        let len = unsafe { (&*comps).len() };
+        for idx in 0..len {
+            // SAFETY: index below the arena length; single-threaded runtime.
+            let (flags, call_none) = unsafe {
+                let slot = (&*comps).get_unchecked(idx);
+                (slot.flags, slot.call.is_none())
+            };
+            let disposed = flags & FLAG_DISPOSED != 0;
+            let first_run = !disposed
+                && call_none
+                && flags & (FLAG_IS_COMPUTED | FLAG_RUNNING) == (FLAG_IS_COMPUTED | FLAG_RUNNING);
+            if disposed || first_run {
+                self.drop_all_sources(idx);
+                // SAFETY: see `links.rs`; leave the closure allocation leaked
+                // because dropping user code inside the panic hook may trap.
+                unsafe {
+                    let slot = (&mut *comps).get_unchecked_mut(idx);
+                    slot.call = None;
+                    slot.data = null_mut();
+                    slot.drop_fn = None;
+                    slot.out = null();
+                    slot.run_scope = NONE_KEY;
+                    slot.flags &= !(FLAG_RUNNING | FLAG_MISSED | FLAG_DISPOSED | FLAG_STALE
+                        | FLAG_IN_EFFECT_QUEUE);
+                    if first_run {
+                        let mut gen = slot.gen.wrapping_add(1);
+                        if gen == 0 {
+                            gen = 1;
+                        }
+                        slot.gen = gen;
+                    }
+                }
+                // SAFETY: no other reference into the list lives here.
+                unsafe { (*self.free_comps.get()).push(idx as u32) };
+            } else {
+                // SAFETY: index below the arena length; single-threaded runtime.
+                let queued = unsafe { (&*self.effect_queue.get()).contains(idx as u32) };
+                let clear = FLAG_RUNNING
+                    | FLAG_MISSED
+                    | FLAG_DISPOSED
+                    | if queued {
+                        0
+                    } else {
+                        FLAG_STALE | FLAG_IN_EFFECT_QUEUE
+                    };
+                unsafe {
+                    (&mut *comps).get_unchecked_mut(idx).flags &= !clear;
+                }
+            }
+        }
+        #[cfg(feature = "lens")]
+        crate::lens::watch::reset_after_panic();
     }
 }
 
