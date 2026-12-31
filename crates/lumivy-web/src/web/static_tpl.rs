@@ -4,6 +4,7 @@ use super::bridge::{self, ArenaRef, BridgeState, BRIDGE, OP_INSTANTIATE_MULTI, O
 use super::delegated;
 use super::hooks;
 use super::{build_web, WebDom};
+use crate::backend::DomBackend;
 use crate::origin::with_template_origin;
 use lumivy_core::{__Buf, Effect, Scope, Signal};
 use lumivy_view::template::walk_op;
@@ -231,10 +232,11 @@ pub(super) fn mount_tpl_at(
     let mut strs = __Buf::<u8>::new();
     let mut pending = __Buf::<PendingHole<'_>>::new();
     let mut click_head = 0u32;
+    let svg = backend.svg_ns();
 
     let _root = BRIDGE.with(|cell| {
         let mut b = cell.borrow_mut();
-        let tpl_id = b.lookup_or_register_static_tpl(tpl.html, tpl.walk);
+        let tpl_id = b.lookup_or_register_static_tpl(tpl.html, tpl.walk, svg);
         ops.push(OP_INSTANTIATE_N);
         ops.push(tpl_id);
         ops.push(1);
@@ -282,10 +284,11 @@ pub(super) fn build_detached(tpl: &TemplateView, backend: &WebDom, scope: Scope)
     let mut pending = __Buf::<PendingHole<'_>>::new();
     let mut click_head = 0u32;
     let mut roots: Vec<ArenaRef> = Vec::with_capacity(tpl.root_count as usize);
+    let svg = backend.svg_ns();
 
     BRIDGE.with(|cell| {
         let mut b = cell.borrow_mut();
-        let tpl_id = b.lookup_or_register_static_tpl(tpl.html, tpl.walk);
+        let tpl_id = b.lookup_or_register_static_tpl(tpl.html, tpl.walk, svg);
         if tpl.root_count == 1 {
             ops.push(OP_INSTANTIATE_N);
             ops.push(tpl_id);
@@ -387,7 +390,7 @@ pub(super) fn try_instantiate_in_batch(
 
     let root_ref = BRIDGE.with(|cell| {
         let mut b = cell.borrow_mut();
-        let tpl_id = b.lookup_or_register_static_tpl(tpl.html, tpl.walk);
+        let tpl_id = b.lookup_or_register_static_tpl(tpl.html, tpl.walk, in_svg);
         if let Some((last_id, count_pos, last_end)) = b.last_inst {
             if last_id == tpl_id && last_end == b.ops.len() {
                 // SAFETY: `count_pos` was the length of `ops` after a push that is still there.

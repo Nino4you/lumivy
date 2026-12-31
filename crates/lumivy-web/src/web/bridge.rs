@@ -113,9 +113,20 @@ export function lumivy_init(cb) {
     DISPATCH = cb;
 }
 
-export function lumivy_reg_tpl(html, walkOps) {
+export function lumivy_reg_tpl(html, walkOps, svg) {
     const t = document.createElement('template');
-    t.innerHTML = html;
+    if (svg) {
+        t.innerHTML = '<svg>' + html + '</svg>';
+        const host = t.content.firstChild;
+        const frag = document.createDocumentFragment();
+        if (host) {
+            while (host.firstChild) frag.appendChild(host.firstChild);
+        }
+        t.content.textContent = '';
+        t.content.appendChild(frag);
+    } else {
+        t.innerHTML = html;
+    }
     const id = TEMPLATES.length;
     TEMPLATES.push(t.content.childNodes.length === 1 ? t.content.firstChild : t.content);
     WALKS.push(walkOps.slice());
@@ -370,7 +381,7 @@ export function lumivy_ev_raw() {
 ")]
 extern "C" {
     fn lumivy_init(cb: &JsValue);
-    fn lumivy_reg_tpl(html: &str, walk_ops: &[u8]) -> u32;
+    fn lumivy_reg_tpl(html: &str, walk_ops: &[u8], svg: bool) -> u32;
     fn lumivy_flush(ops: &[u32], strs: &[u8], anchor_id: u32, ref_id: u32);
     fn lumivy_slice_op(op: u32, ids: &[u32]);
     fn lumivy_op(op: u32, a: u32, b: u32, c: u32) -> i32;
@@ -421,7 +432,7 @@ pub(super) struct BridgeState {
     pub(super) strs: __Buf<u8>,
     pub(super) last_inst: Option<(u32, usize, usize)>,
     pub(super) templates: Vec<CachedTemplate>,
-    pub(super) static_templates: __Buf<(usize, usize, u32)>,
+    pub(super) static_templates: __Buf<(usize, usize, bool, u32)>,
     pub(super) interned_classes: Vec<Rc<str>>,
     pub(super) scratch_html: String,
     pub(super) scratch_walk: Vec<u8>,
@@ -507,16 +518,17 @@ impl BridgeState {
         &mut self,
         html: &'static str,
         walk: &'static [u8],
+        svg: bool,
     ) -> u32 {
         let hp = html.as_ptr() as usize;
         let wp = walk.as_ptr() as usize;
-        for &(eh, ew, id) in self.static_templates.as_slice() {
-            if eh == hp && ew == wp {
+        for &(eh, ew, es, id) in self.static_templates.as_slice() {
+            if eh == hp && ew == wp && es == svg {
                 return id;
             }
         }
-        let id = lumivy_reg_tpl(html, walk);
-        self.static_templates.push((hp, wp, id));
+        let id = lumivy_reg_tpl(html, walk, svg);
+        self.static_templates.push((hp, wp, svg, id));
         id
     }
 
@@ -526,7 +538,7 @@ impl BridgeState {
                 return c.tpl_id;
             }
         }
-        let tpl_id = lumivy_reg_tpl(&self.scratch_html, &self.scratch_walk);
+        let tpl_id = lumivy_reg_tpl(&self.scratch_html, &self.scratch_walk, false);
         self.templates.push(CachedTemplate {
             hash,
             html: self.scratch_html.clone(),
