@@ -642,6 +642,7 @@ pub(super) fn end_batch_commit(anchor_id: u32, ref_id: u32) {
             b.last_inst = None;
         }
     });
+    flush_pending_frees();
 }
 
 pub(super) fn flush_ops_direct(ops: &[u32], strs: &[u8], anchor_id: u32, ref_id: u32) {

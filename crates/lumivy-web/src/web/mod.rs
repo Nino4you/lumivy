@@ -238,6 +238,7 @@ impl DomBackend for WebDom {
             for n in nodes {
                 bridge::remove_id(n.id());
             }
+            bridge::flush_pending_frees();
         });
     }
 
@@ -247,6 +248,7 @@ impl DomBackend for WebDom {
 
     fn flush_mounts(&self) {
         hooks::call_flush_mounts();
+        bridge::flush_pending_frees();
     }
 
     #[inline]
