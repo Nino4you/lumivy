@@ -15,9 +15,9 @@ Latest measured release results (Windows x86_64):
 
 | Metric | Measured (`--release`) | Budget / Invariant | Verification |
 |---|---|---|---|
-| `signal_single` (`Signal<u32>` -> `Effect`) | ~6.1 ns/set | <= 1,000 ns/set; exact 1 run/set | `bench_signals`, `bench_all` |
-| `signal_batch_100` (100 sets in `batch()`) | ~2.9 ns/set | 1 coalesced run per batch | `bench_signals`, `bench_all` |
-| `signal_diamond` (`A -> B(2A) + C(100A) -> E`) | ~27.1 ns/set | one consistent effect run; exact run counts | `bench_signals`, `diamond.rs` |
+| `signal_single` (`Signal<u32>` -> `Effect`) | ~9.3 ns/set | <= 1,000 ns/set; exact 1 run/set | `bench_signals`, `bench_all` |
+| `signal_batch_100` (100 sets in `batch()`) | ~1.7 ns/set | 1 coalesced run per batch | `bench_signals`, `bench_all` |
+| `signal_diamond` (`A -> B(2A) + C(100A) -> E`) | ~47.7 ns/set | one consistent effect run; exact run counts | `bench_signals`, `diamond.rs` |
 | `signal_large_batch_500` | ~4.6 us/batch | single flush per batch | `bench_all`, `perf_and_ergonomics.rs` |
 | `signal_disposed_1000` (999 disposed + 1 live) | ~5.6 ns/set | dead subscribers pruned lazily | `bench_all`, `perf_and_ergonomics.rs` |
 | `signal_fanout_100` / `signal_fanout_1000` | ~494 ns / ~5.4 us | zero per-set heap allocs on fanout | `bench_all`, `perf_and_ergonomics.rs` |
@@ -28,9 +28,12 @@ Latest measured release results (Windows x86_64):
 | `lumivy_demo_bg.wasm` (`--profile wasm-release` + `wasm-bindgen`) | **33,424 B raw / 14,618 B gzip** | <= 45,000 B raw / <= 18,000 B gzip | `cargo run -p lumivy-cli -- build --example demo --release --no-opt` |
 | Demo initial load (WASM + JS + imported snippets) | **56,000 B raw / 20,361 B gzip** | <= 24,000 B gzip | same, `initial` row |
 
-The signal rows were measured before computeds became pull-based (after
-0.4.0). On one Linux machine (Xeon 2.1 GHz, best of several runs) that change
-moved them like this:
+The first three rows use the median of five runs of `bench_signals` on
+Lumivy 0.5.0, with 100,000 warm-up writes and 1,000,000 timed writes per
+run. The other rows retain the earlier reference measurements.
+
+The following Linux measurements compare the switch to pull-based computeds
+on a Xeon at 2.1 GHz using the best of several runs.
 
 | Metric | Before | After |
 |---|---|---|
