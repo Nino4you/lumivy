@@ -1168,6 +1168,57 @@ def lazy_split(page, binary):
     print("ok: split build loads the lazy chunk once and rejects stale builds")
 
 
+def browser_regressions(browser, root):
+    """Run each issue reproduction in a fresh JS realm."""
+    for case in sorted((ROOT / "scripts/regressions").glob("*.py")):
+        import runpy
+        fixture = runpy.run_path(str(case))
+        app = root / "regression"
+        app.mkdir(exist_ok=True)
+        manifest = app / "Cargo.toml"
+        manifest.write_text(f"""
+[workspace]
+[package]
+name = "regression"
+version = "0.0.0"
+edition = "2021"
+[lib]
+path = "case.rs"
+crate-type = ["cdylib"]
+[dependencies]
+lumivy = {{ path = "{(ROOT / 'crates/lumivy').as_posix()}" }}
+wasm-bindgen = "=0.2.130"
+web-sys = {{ version = "0.3", features = ["Window", "Document", "HtmlElement"] }}
+""", encoding="utf-8")
+        (app / "case.rs").write_text(fixture["SOURCE"], encoding="utf-8")
+        target_dir = root / "regression-target"
+        cargo("build", "--manifest-path", manifest, "--target-dir", target_dir,
+              "--target", "wasm32-unknown-unknown")
+        dist = root / case.stem
+        subprocess.run(["wasm-bindgen", "--target", "web", "--out-dir", dist,
+                        target_dir / "wasm32-unknown-unknown/debug/regression.wasm"], check=True)
+        (dist / "index.html").write_text('<div id="app"></div>', encoding="utf-8")
+        if "prepare" in fixture:
+            fixture["prepare"](dist)
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            with serve(dist) as url:
+                page.goto(url)
+                page.evaluate("""async () => {
+                    window.api = await import('./regression.js');
+                    await api.default();
+                    api.start();
+                }""")
+                fixture["check"](page)
+                assert not errors, errors
+        finally:
+            page.close()
+        print("ok:", case.stem)
+
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--channel", help="Use an installed browser, e.g. chrome or msedge")
@@ -1183,6 +1234,7 @@ def main():
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
+            browser_regressions(browser, Path(tmp))
             starter(page, binary, Path(tmp))
             doctor(page, binary, Path(tmp))
             interval(browser, binary, Path(tmp))
