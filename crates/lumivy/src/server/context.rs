@@ -281,6 +281,12 @@ impl ServerContext {
         self.set_status(303)
     }
 
+    /// The status set so far.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn status(&self) -> Option<u16> {
+        lock(&self.0.head).as_ref().and_then(|head| head.status)
+    }
+
     /// Take the response head. For servers, right before they send it.
     pub fn take_response(&self) -> ResponseHead {
         lock(&self.0.head).take().unwrap_or_default()

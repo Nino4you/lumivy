@@ -84,6 +84,8 @@ tokio's blocking pool (512 by default) until its last boundary is done.
 - `server_fns(..)` answers `POST /_lumivy/fn/*` with
   `ServerFns::respond`. The body limit is axum's (2 MB), change it with
   `DefaultBodyLimit`.
+- A `POST` to a page is a [form without WASM](forms.md#forms-without-wasm). A
+  success redirects to the page, an error renders it again.
 - `provide(value)` puts a clone of `value` into every request's context.
   Read it with `ctx.get::<Pool>()`.
 - `lumivy_axum::extension::<User>()` reads a request extension that axum

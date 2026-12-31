@@ -50,7 +50,11 @@ Defined in `crates/lumivy-core/src/resource.rs` (runtime-agnostic so it works in
 - `ResourceSetter::on_cancel(cancel)` registers a cleanup for the current fetch, such as aborting its `TaskHandle`. It runs when a newer fetch, `refetch`, `set`, `dispose` or owning-scope disposal supersedes the request, or immediately if the setter is already stale; `resolve`/`reject` disarm it.
 - Accessors on `Resource<T, E>` (`Copy`):
   - `state()`, `with_state(...)`, `loading()`, `ready() -> Option<T>`, `error() -> Option<E>`, `signal()`
+  - `revalidate()` reloads like `refetch()` but keeps a ready value until the new one arrives
   - `refetch()`, `set(val)` (optimistic write, bumps version so in-flight fetches become stale), `dispose()`
+
+To save data and show the result before the server replies, see
+[mutations](mutations.md).
 
 ## Headless Virtualized Lists (`VirtualRange`, `virtual_list`)
 

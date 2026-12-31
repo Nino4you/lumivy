@@ -425,9 +425,11 @@ pub use wasm_facade::{
 pub mod form;
 mod hot;
 mod lazy;
+mod mutation;
 pub mod server;
 pub use hot::hot_signal;
 pub use lazy::{lazy_view, preload_chunk};
+pub use mutation::{mutation, optimistic, Mutation, Optimistic, OptimisticSource};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod testing;
 

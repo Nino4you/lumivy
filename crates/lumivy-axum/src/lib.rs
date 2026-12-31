@@ -35,7 +35,7 @@ use axum::http::{header, Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::Router;
-use lumivy::server::{ServerContext, ServerFns};
+use lumivy::server::{ServerContext, ServerFnResponse, ServerFns};
 use lumivy::View;
 use std::io;
 use std::path::PathBuf;
@@ -148,7 +148,7 @@ impl LumivyApp {
         });
         Ok(Router::new()
             .route("/_lumivy/fn/{*name}", any(server_fn))
-            .fallback(get(page_or_file))
+            .fallback(get(page_or_file).post(form))
             .with_state(app))
     }
 }
@@ -190,13 +190,25 @@ async fn server_fn(State(app): State<Arc<App>>, req: Request) -> Response {
         Ok(body) => body,
         Err(rejection) => return rejection.into_response(),
     };
-    let res = app.fns.respond(ctx, body).await;
-    page::with_head(
-        Some(res.status),
-        res.headers,
-        "application/json",
-        Body::from(res.body),
-    )
+    fn_response(app.fns.respond(ctx, body).await)
+}
+
+fn fn_response(res: ServerFnResponse) -> Response {
+    let body = Body::from(res.body);
+    page::with_head(Some(res.status), res.headers, "application/json", body)
+}
+
+/// A plain HTML form that calls a server function from its page.
+async fn form(State(app): State<Arc<App>>, req: Request) -> Response {
+    let ctx = app.context(&req);
+    let body = match String::from_request(req, &()).await {
+        Ok(body) => body,
+        Err(rejection) => return rejection.into_response(),
+    };
+    match app.fns.respond_form(&ctx, body).await {
+        Some(res) => fn_response(res),
+        None => page::respond(app, ctx).await,
+    }
 }
 
 async fn page_or_file(State(app): State<Arc<App>>, req: Request) -> Response {

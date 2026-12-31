@@ -108,11 +108,12 @@ toward the initial load.
 |---|---:|---:|---:|
 | demo | 14,740 B | 20,660 B | 24,000 B |
 | todo-app | 48,523 B | 55,258 B | 62,000 B |
-| fullstack-app (`--split`) | 188,853 B | 205,136 B | 208,000 B |
+| fullstack-app (`--split`) | 193,795 B | 210,078 B | 212,000 B |
 
 Title and meta tags (`lumivy::head`) add about 3 KB to the fullstack app,
 including the texts of its seven pages. The demo does not use them and stays
-the same size.
+the same size. The optimistic guestbook form that also works without WASM adds
+about 6 KB to the fullstack app. Apps without a mutation do not pay for it.
 
 ## Live Browser DOM Benchmark (`examples/dom-bench`)
 

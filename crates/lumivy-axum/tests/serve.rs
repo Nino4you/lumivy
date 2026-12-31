@@ -40,8 +40,32 @@ server_fn! {
     }
 }
 
+server_fn! {
+    async fn order(item: String, count: Option<u32>, gift: bool, tags: Vec<String>)
+        -> Result<(), ServerFnError> {
+        let ctx = context()?;
+        if item.is_empty() {
+            return Err("item <missing>".into());
+        }
+        ctx.set_cookie(Cookie::new("order", format!("{item}|{count:?}|{gift}|{}", tags.join("+"))))
+    }
+}
+
+fn order_page() -> View {
+    let rejected = order::rejected();
+    let count = rejected.as_ref().map(|r| r.value("count"));
+    view! {
+        <form method="post">
+            {order::form_input()}
+            <input name="count" value={count.unwrap_or_default()} />
+            {rejected.map(|r| view! { <p>{r.error.message}</p> })}
+        </form>
+    }
+}
+
 fn app(ctx: &ServerContext) -> View {
     match ctx.path() {
+        "/order" | "//evil.example/order" => order_page(),
         "/old" => {
             ctx.redirect("/new").unwrap();
             View::Empty
@@ -92,7 +116,7 @@ fn app(ctx: &ServerContext) -> View {
 fn router() -> Router {
     LumivyApp::new(app)
         .template(HTML)
-        .server_fns(ServerFns::new().with(login::route()))
+        .server_fns(ServerFns::new().with(login::route()).with(order::route()))
         .into_router()
         .unwrap()
 }
@@ -340,4 +364,96 @@ fn unusable_templates_are_reported_at_start() {
     assert!(err.to_string().contains("index.html"), "{err}");
     let main = LumivyApp::new(app).template("<main id=\"root\"></main>");
     assert!(main.mount_id("root").into_router().is_ok());
+}
+
+/// A form post as a browser sends it, with `site` as `Sec-Fetch-Site`.
+fn post_form(uri: &str, site: &str, fields: &str) -> Request<Body> {
+    let body = format!("_lumivy_fn={}&{fields}", order::PATH.replace(':', "%3A"));
+    Request::post(uri)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("sec-fetch-site", site)
+        .body(Body::from(body))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn plain_forms_call_server_functions_and_reload_the_page() {
+    let order = |fields: &'static str| async move {
+        let req = post_form("/order?from=a", "same-origin", fields);
+        let res = router().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), 303);
+        assert_eq!(res.headers()["location"], "/order?from=a");
+        let cookie = res.headers()["set-cookie"].to_str().unwrap();
+        let value = cookie.split(';').next().unwrap().to_string();
+        assert_eq!(text(res).await, "");
+        value
+    };
+    assert_eq!(
+        order("item=Gr%C3%BCner+Tee&count=3&gift=on&tags=a&tags=b").await,
+        "order=Gr%C3%BCner%20Tee|Some(3)|true|a+b"
+    );
+    // Empty number, unchecked box, nothing selected. Digits stay text.
+    assert_eq!(order("item=5&count=").await, "order=5|None|false|");
+    assert_eq!(order("item=5&tags=7").await, "order=5|None|false|7");
+}
+
+#[tokio::test]
+async fn refused_forms_render_the_page_with_the_error() {
+    let req = post_form("/order", "same-origin", "item=&count=3&secret=pw");
+    let res = router().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), 422);
+    let html = text(res).await;
+    assert!(html.contains("<p>item &lt;missing&gt;</p>"), "{html}");
+    assert!(html.contains(r#"name="count" value="3""#), "{html}");
+    // The browser gets the error and the values the page used, no others.
+    assert!(html.contains(r#"order#count":"3""#), "{html}");
+    assert!(html.contains(r"item \u003cmissing"), "{html}");
+    assert!(!html.contains("pw"), "{html}");
+
+    let req = post_form("/order", "same-origin", "item=a&count=many");
+    let res = router().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), 400);
+    assert!(text(res).await.contains("invalid arguments"));
+
+    let html = text(router().oneshot(get("/order")).await.unwrap()).await;
+    assert!(html.contains("<form") && !html.contains("<p>"), "{html}");
+}
+
+#[tokio::test]
+async fn forms_of_other_sites_are_refused() {
+    let status =
+        |req: Request<Body>| async { router().oneshot(req).await.unwrap().status().as_u16() };
+    for site in ["cross-site", "same-site"] {
+        assert_eq!(status(post_form("/order", site, "item=a")).await, 403);
+    }
+    // Without `Sec-Fetch-Site` the origin has to match the host.
+    let old = |origin: Option<&str>| {
+        let mut req = post_form("/order", "", "item=a");
+        req.headers_mut().remove("sec-fetch-site");
+        req.headers_mut()
+            .insert("host", "shop.example".parse().unwrap());
+        if let Some(origin) = origin {
+            req.headers_mut().insert("origin", origin.parse().unwrap());
+        }
+        req
+    };
+    assert_eq!(status(old(Some("http://shop.example"))).await, 303);
+    for origin in [None, Some("null"), Some("http://evil.example")] {
+        assert_eq!(status(old(origin)).await, 403);
+    }
+    let mut json = post_form("/order", "same-origin", "item=a");
+    let mime = "application/json".parse().unwrap();
+    json.headers_mut().insert("content-type", mime);
+    assert_eq!(status(json).await, 415);
+    let req = Request::post("/order")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("sec-fetch-site", "same-origin");
+    assert_eq!(status(req.body(Body::from("item=a")).unwrap()).await, 404);
+}
+
+#[tokio::test]
+async fn the_redirect_after_a_form_stays_on_the_site() {
+    let req = post_form("//evil.example/order", "same-origin", "item=a");
+    let res = router().oneshot(req).await.unwrap();
+    assert_eq!(res.headers()["location"], "/evil.example/order");
 }

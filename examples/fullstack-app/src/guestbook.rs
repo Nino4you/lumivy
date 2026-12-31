@@ -1,13 +1,13 @@
 //! Guestbook page: server functions, a hydratable streamed list and
-//! validated form input.
+//! validated form input that shows at once and also works without WASM.
 
 use lumivy::form::{rules, Form};
 #[cfg(not(target_arch = "wasm32"))]
 use lumivy::server::{context, Cookie};
 use lumivy::server::{ServerContext, ServerFnError};
 use lumivy::{
-    for_each, server_fn, show, signal, spawn_local, suspense_stream, transfer, use_ssr_data, view,
-    View,
+    for_each, mutation, optimistic, server_fn, show, signal, suspense_stream, transfer,
+    use_ssr_data, view, View,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,43 +91,53 @@ fn last_name() -> String {
 pub fn guestbook_page() -> View {
     lumivy::head::title("Gästebuch | Lumivy Fullstack");
     let entries = signal(Vec::<Entry>::new());
+    let shown = optimistic(entries);
+    // Set when the form was sent without WASM and the server refused it.
+    let rejected = sign_guestbook::rejected();
+    let sent = |field: &str| rejected.as_ref().map(|r| r.value(field));
     let form = Form::new();
     let name = form.field(
-        last_name(),
+        sent("name").unwrap_or_else(last_name),
         [
             rules::required("Bitte einen Namen angeben."),
             rules::max_len(40, "Höchstens 40 Zeichen."),
         ],
     );
     let message = form.field(
-        String::new(),
+        sent("message").unwrap_or_default(),
         [
             rules::required("Bitte eine Nachricht schreiben."),
             rules::max_len(140, "Höchstens 140 Zeichen."),
         ],
     );
-    let sending = signal(false);
+    if let Some(r) = rejected {
+        message.set_error(r.error.message);
+    }
     // Set once the browser took over the form (tests wait for it).
     let ready = signal(false);
 
-    let submit = move || {
-        if !form.submit() || sending.get_untracked() {
-            return;
-        }
-        sending.set(true);
-        let (n, m) = (name.value.get_untracked(), message.value.get_untracked());
-        spawn_local(async move {
-            match sign_guestbook(n, m).await {
-                Ok(entry) => {
-                    entries.update(|list| list.push(entry));
-                    name.reset(String::new());
-                    message.reset(String::new());
-                    form.reset_submitted();
-                }
-                Err(e) => message.set_error(e.message),
+    let sign = mutation(|(name, message)| sign_guestbook(name, message))
+        .optimistic(shown, |list, (name, message): &(String, String)| {
+            list.push(Entry {
+                id: u64::MAX - list.len() as u64,
+                name: name.clone(),
+                message: message.clone(),
+            });
+        })
+        .on_success(move |entry, _| entries.update(|list| list.push(entry.clone())))
+        .on_error(move |e, (_, text)| {
+            // The visitor may have left the page or typed something new.
+            if message.value.is_alive() && message.value.with_untracked(String::is_empty) {
+                message.value.set(text.clone());
             }
-            sending.set(false);
+            message.set_error(&*e.message);
         });
+    let submit = move || {
+        if form.submit() && !sign.pending() {
+            sign.run((name.value.get_untracked(), message.value.get_untracked()));
+            message.reset(String::new());
+            form.reset_submitted();
+        }
     };
 
     let list = suspense_stream(
@@ -139,7 +149,7 @@ pub fn guestbook_page() -> View {
                 entries.set(list);
                 view! {
                     <ul class="entries">
-                        {for_each(entries, |e| e.id, |e| view! {
+                        {for_each(shown.as_signal(), |e| e.id, |e| view! {
                             <li><b>{e.name}</b>": " {e.message}</li>
                         })}
                     </ul>
@@ -158,13 +168,16 @@ pub fn guestbook_page() -> View {
             <form
                 class="card"
                 id="guestbook-form"
+                method="post"
                 class:ready={ready}
                 on:mount={move || ready.set(true)}
                 on:submit={submit}
             >
+                {sign_guestbook::form_input()}
                 <label>"Name"
                     <input
                         id="gb-name"
+                        name="name"
                         bind:value={name.value}
                         on:blur={move || name.touch()}
                         aria-invalid={move || name.invalid()}
@@ -176,6 +189,7 @@ pub fn guestbook_page() -> View {
                 <label>"Nachricht"
                     <input
                         id="gb-message"
+                        name="message"
                         bind:value={message.value}
                         on:blur={move || message.touch()}
                         aria-invalid={move || message.invalid()}
@@ -184,7 +198,7 @@ pub fn guestbook_page() -> View {
                 {show(move || message.invalid(), move || view! {
                     <p class="err" role="alert">{move || message.visible_error().unwrap_or_default()}</p>
                 })}
-                <button type="submit" class="primary" disabled={move || sending.get()}>"Eintragen"</button>
+                <button type="submit" class="primary" disabled={move || sign.pending()}>"Eintragen"</button>
             </form>
         </section>
     }

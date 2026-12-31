@@ -14,6 +14,8 @@
 - [Views and server rendering](docs/views.md)
 - [Async SSR streaming](docs/streaming.md)
 - [Server functions, cookies and data transfer](docs/server-functions.md)
+- [Saving data with optimistic updates](docs/mutations.md)
+- [Forms, validation and forms without WASM](docs/forms.md)
 - [Serving with axum](docs/axum.md)
 - [Title and meta tags](docs/head.md)
 - [Routing and navigation](docs/routing.md)

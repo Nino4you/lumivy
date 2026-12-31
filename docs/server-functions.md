@@ -30,7 +30,8 @@ fn main() {
   Server-only code and secrets in the body never reach the bundle; put
   server-only imports behind `#[cfg(not(target_arch = "wasm32"))]`.
 - A module `add` with `PATH` (`/_lumivy/fn/<module path>::add`) and, on
-  native builds, `route()` for the server registry.
+  native builds, `route()` for the server registry. `form_input()` and
+  `rejected()` are for [forms without WASM](forms.md#forms-without-wasm).
 
 Rules:
 
@@ -165,6 +166,23 @@ what the browser side sends. Forms of other sites cannot send that type, so
 they cannot act with the visitor's cookies. Unknown functions reply with 404,
 unreadable arguments with 400.
 
+A `POST` to a page comes from a [form without WASM](forms.md#forms-without-wasm).
+Pass it to `respond_form`. It returns a finished response, or `None` when the
+page has to be rendered again with the error:
+
+```rust,ignore
+if method == "POST" {
+    if let Some(res) = block_on(fns.respond_form(&ctx, body)) {
+        return respond(res.status, res.headers, res.body);
+    }
+}
+render_page_in(ctx); // as for GET, inside ctx.run(..)
+```
+
+It refuses forms of other sites with 403. It checks `Sec-Fetch-Site`, or
+`Origin` against `Host` where browsers do not send that header. A proxy in
+front of a plain HTTP server therefore has to keep `Host`.
+
 `ServerFns::call(path, body)` is the lower level: it only runs the function and
 returns the JSON, without a context or these checks.
 
@@ -176,8 +194,9 @@ guard.
 
 ## Calling from the browser
 
-Server functions are plain futures. Run them with `spawn_local`, or load them
-in a boundary:
+Server functions are plain futures. Run them with [`mutation`](mutations.md),
+which tracks the state and can show the result early, with `spawn_local`, or
+load them in a boundary:
 
 ```rust,ignore
 spawn_local(async move {
