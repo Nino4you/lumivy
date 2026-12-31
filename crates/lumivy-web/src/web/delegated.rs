@@ -302,6 +302,7 @@ pub(super) fn register(scope: Scope, el_id: u32, is_spa_link: bool, handler: Rc<
 }
 
 pub(super) fn add_direct(scope: Scope, el_id: u32, event: &str, handler: DirectHandler) {
+    hooks::enable_direct_dispatch();
     install_dispatcher();
     let hid = DIRECT.with(|reg| {
         let mut reg = reg.borrow_mut();
