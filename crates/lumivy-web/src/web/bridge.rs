@@ -653,6 +653,9 @@ pub(super) fn end_batch_commit(anchor_id: u32, ref_id: u32) {
             b.strs.clear();
             b.last_inst = None;
         }
+        if b.batch_depth == 0 {
+            b.flush_pending_frees_inner();
+        }
     });
 }
 
