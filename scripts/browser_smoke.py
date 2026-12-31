@@ -1192,11 +1192,13 @@ web-sys = {{ version = "0.3", features = ["Window", "Document", "HtmlElement"] }
 """, encoding="utf-8")
         (app / "case.rs").write_text(fixture["SOURCE"], encoding="utf-8")
         target_dir = root / "regression-target"
-        cargo("build", "--manifest-path", manifest, "--target-dir", target_dir,
+        profile = fixture.get("PROFILE", "dev")
+        output = "debug" if profile == "dev" else profile
+        cargo("build", "--profile", profile, "--manifest-path", manifest, "--target-dir", target_dir,
               "--target", "wasm32-unknown-unknown")
         dist = root / case.stem
         subprocess.run(["wasm-bindgen", "--target", "web", "--out-dir", dist,
-                        target_dir / "wasm32-unknown-unknown/debug/regression.wasm"], check=True)
+                        target_dir / "wasm32-unknown-unknown" / output / "regression.wasm"], check=True)
         (dist / "index.html").write_text('<div id="app"></div>', encoding="utf-8")
         if "prepare" in fixture:
             fixture["prepare"](dist)

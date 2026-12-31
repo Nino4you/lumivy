@@ -62,10 +62,13 @@ pub(crate) fn ensure_panic_hook() {
         if installed.replace(true) {
             return;
         }
+        // take_hook links Rust's default formatter even on bare wasm.
+        #[cfg(debug_assertions)]
         let prev = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
+        std::panic::set_hook(Box::new(move |_info| {
             let _ = RT.try_with(|rt| rt.reset_after_panic());
-            prev(info);
+            #[cfg(debug_assertions)]
+            prev(_info);
         }));
     });
 }

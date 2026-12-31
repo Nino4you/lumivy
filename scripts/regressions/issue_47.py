@@ -1,3 +1,5 @@
+PROFILE = "release"
+
 SOURCE = r"""
 use lumivy::{signal, Effect, Signal};
 use std::cell::Cell;
