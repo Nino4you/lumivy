@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-31
 
 ### Changed
 
@@ -142,6 +142,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On WASM, an effect panic no longer stops unrelated effects. See the
+  [recovery limits and panic hook setup](docs/wasm-and-hydration.md#panics-on-wasm).
+- Event handlers can trigger synchronous events. Dialogs can start open,
+  and Escape updates their bound signal without undoing a later reopen.
+- Static SVG children use the SVG namespace. Nested dynamic views remove
+  their current nodes, and removed branches release DOM references promptly.
 - Lens traces no longer report app effects inside list rows and branches as
   bindings of the element around them.
 - Stacked diamonds of computeds took exponential time: 60 nodes needed four
