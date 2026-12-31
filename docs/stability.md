@@ -50,7 +50,7 @@ change, and what has to happen before 1.0 freezes the API.
 | Status | API |
 | --- | --- |
 | Stable | `mount_app`, `hydrate_app`, `Mount` (`forget`, drop to dispose), `node_ref_element`, `node_ref_focus`, `read_ssr_data` |
-| Provisional | `mount` / `hydrate` (the facade re-exports lazy variants on `wasm32`), `spawn_local`, `fetch_text`, `FetchResponse`, `Islands`, `rescan_islands` |
+| Provisional | `mount` / `hydrate` (the facade re-exports lazy variants on `wasm32`), `spawn_local`, `fetch_text`, `FetchResponse`, `set_interval`, `Islands`, `rescan_islands` |
 | Internal | `DomBackend`, `__hooks`, `__hot`, the bridge ops |
 
 ### `lumivy-router`

@@ -41,6 +41,8 @@ Skip duplicate initial client fetches after SSR by serializing preloaded payload
   the same executor from `lumivy::task` (`run_until_stalled`, `block_on`).
 - `lumivy::fetch_text(method, url, body, content_type)` is a small `fetch`
   wrapper returning `FetchResponse { status, body }`. Server functions use it. Dropping the future or aborting its `TaskHandle` aborts the browser request with `AbortController`.
+- `lumivy::set_interval(ms, f)` calls `f` repeatedly until the surrounding
+  view is removed or the surrounding effect runs again. SSR starts no timer.
 - `suspense_future` and `suspense_stream` boundaries load in the browser after
   mount, and streamed regions hydrate in place (see
   [streaming](streaming.md#hydrating-streamed-content)).

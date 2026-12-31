@@ -281,12 +281,33 @@ assert!(stopped.get());
 ```
 
 Register `on_cleanup` inside a scoped builder. A browser cleanup can cancel
-a timer or subscription. Dropping a `Mount` stops bindings and listeners.
+a subscription. For repeated work use `set_interval`, see `timers`. Dropping a `Mount` stops bindings and listeners.
 `Scope::dispose` leaves signal handles readable. `Scope::dispose_all` also
 frees the signals it owns. Avoid returning those handles from `with_ssr_scope`.
 A replaced `dyn_view` or `show` branch and a removed list row also free their
 signals: later writes do nothing, reads panic. Create signals that must
 outlive a branch outside it, and check `Signal::is_alive` after an `.await`.
+
+## timers
+
+Poll or tick with `set_interval` while a view is shown.
+
+```rust
+use lumivy::{render_app, set_interval, signal, view};
+
+let html = render_app(|| {
+    let seconds = signal(0);
+    set_interval(1_000, move || seconds.update(|n| *n += 1));
+    view! { <p>{seconds}" s"</p> }
+});
+assert_eq!(html, "<p>0 s</p>");
+```
+
+The timer stops when its view is removed. SSR and native tests start none.
+Call it while building a view or inside an `effect`, not in an event handler:
+without a scope it only logs a warning. An effect that reads the delay from a
+signal restarts the timer when the delay changes. Ticks do not wait for async
+work started by the previous one, and browsers slow timers in hidden tabs.
 
 ## resources
 

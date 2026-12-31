@@ -227,6 +227,30 @@ pub fn spawn_local(
     lumivy_core::spawn_local(fut)
 }
 
+/// Call `f` every `ms` milliseconds until the current scope ends.
+///
+/// Call it while a view is built or inside an effect. The timer stops when
+/// that view is removed or the effect runs again. Without an active scope,
+/// such as in an event handler, no timer starts and the browser console shows
+/// a warning. Signals read in `f` are not tracked. On native targets, such as
+/// during SSR, this does nothing.
+///
+/// ```rust
+/// use lumivy_core::{signal, Scope};
+///
+/// let seconds = signal(0);
+/// Scope::new().run(|| {
+///     lumivy_web::set_interval(1_000, move || seconds.update(|n| *n += 1));
+/// });
+/// assert_eq!(seconds.get(), 0);
+/// ```
+pub fn set_interval(ms: u32, f: impl FnMut() + 'static) {
+    #[cfg(target_arch = "wasm32")]
+    web::interval::set_interval(ms, f);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (ms, f);
+}
+
 #[cfg(target_arch = "wasm32")]
 pub use web::fetch::{fetch_text, FetchResponse};
 #[cfg(target_arch = "wasm32")]
